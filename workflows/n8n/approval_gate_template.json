@@ -1,0 +1,283 @@
+{
+  "name": "AgentBox HITL Approval Gate (Template)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agentbox/approval-request",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-request",
+      "name": "Approval Request Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "agentbox-approval-request"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "request_id",
+              "value": "={{ $json.body.request_id }}",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "drafted_action",
+              "value": "={{ $json.body.drafted_action }}",
+              "type": "object"
+            },
+            {
+              "id": "a3",
+              "name": "payload_hash",
+              "value": "={{ $json.body.payload_hash }}",
+              "type": "string"
+            },
+            {
+              "id": "a4",
+              "name": "requested_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "a5",
+              "name": "timeout_hours",
+              "value": 24,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-normalize",
+      "name": "Normalize Request",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "approver@example.invalid",
+        "subject": "=Approval needed: {{ $json.request_id }}",
+        "message": "=A drafted action is waiting for your review.\n\nRequest: {{ $json.request_id }}\nPayload hash: {{ $json.payload_hash }}\nDrafted action:\n{{ JSON.stringify($json.drafted_action, null, 2) }}\n\nApprove or reject in the approval console. No response within {{ $json.timeout_hours }} hours is treated as BLOCKED.",
+        "options": {}
+      },
+      "id": "node-notify",
+      "name": "Notify Approver",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "options": {
+          "limitWaitTime": true,
+          "limitType": "afterTimeInterval",
+          "resumeAmount": 24,
+          "resumeUnit": "hours"
+        }
+      },
+      "id": "node-wait",
+      "name": "Wait For Decision (24h timeout)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        300
+      ],
+      "webhookId": "agentbox-approval-decision"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.body?.decision }}",
+              "rightValue": "APPROVED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "c2",
+              "leftValue": "={{ $json.body?.payload_hash }}",
+              "rightValue": "={{ $('Normalize Request').item.json.payload_hash }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-check",
+      "name": "Explicit Approval And Payload Unchanged?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://orchestrator.example.invalid/approval-callback",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request_id: $('Normalize Request').item.json.request_id, decision: 'APPROVED', payload_hash: $('Normalize Request').item.json.payload_hash }) }}",
+        "options": {}
+      },
+      "id": "node-approved",
+      "name": "Callback: Approved",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b1",
+              "name": "state",
+              "value": "BLOCKED",
+              "type": "string"
+            },
+            {
+              "id": "b2",
+              "name": "reason",
+              "value": "APPROVAL_MISSING",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-blocked",
+      "name": "BLOCKED: Rejected, Timeout, Or Payload Changed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1100,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ request_id: $('Normalize Request').item.json.request_id, status: 'PENDING_APPROVAL' }) }}",
+        "options": {}
+      },
+      "id": "node-respond",
+      "name": "Acknowledge Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        520
+      ]
+    }
+  ],
+  "connections": {
+    "Approval Request Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Request": {
+      "main": [
+        [
+          {
+            "node": "Notify Approver",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Acknowledge Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Approver": {
+      "main": [
+        [
+          {
+            "node": "Wait For Decision (24h timeout)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait For Decision (24h timeout)": {
+      "main": [
+        [
+          {
+            "node": "Explicit Approval And Payload Unchanged?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explicit Approval And Payload Unchanged?": {
+      "main": [
+        [
+          {
+            "node": "Callback: Approved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "BLOCKED: Rejected, Timeout, Or Payload Changed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateNote": "Placeholder skeleton. Replace example.invalid URLs and the approver address, attach real credentials inside n8n (never in this file), and test that a timeout or rejection always ends in BLOCKED."
+  },
+  "pinData": {}
+}
