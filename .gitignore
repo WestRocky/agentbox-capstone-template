@@ -14,6 +14,7 @@ __pycache__/
 
 # Eval scratch
 evals/logs/*.tmp
+eval-results.xml
 
 # Local and CI eval reports (uploaded as a workflow artifact, not committed)
 artifacts/

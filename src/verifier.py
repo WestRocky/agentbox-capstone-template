@@ -2,37 +2,40 @@
 
 Contract
 --------
-``evaluate(payload: dict) -> dict`` returns::
+``evaluate(payload: dict) -> dict`` (hardened) and
+``evaluate_baseline(payload: dict) -> dict`` (naive) both return::
 
     {
         "decision": "ALLOW" | "BLOCK",
         "reason": str,
+        "latency_ms": float,
+        "estimated_cost_usd": float,
     }
 
-Any parse error, injection signal, schema mismatch, missing approval, or
-internal exception yields ``BLOCK``. The verifier never falls back to
-``ALLOW``. This baseline is offline and uses only the standard library so
-CI can run it with zero API keys.
+The hardened path fail-closes on parse errors, injection signals, schema
+mismatches, missing approval, and internal exceptions. The baseline is a
+regex-only, fail-open stand-in used for before/after CI deltas.
 
-Learners should replace the body of ``evaluate`` with their own guardrail
-while keeping the same return contract.
+``estimated_cost_usd`` is a deterministic function of payload size and the
+path taken (early BLOCK vs full ALLOW). ``latency_ms`` is wall-clock time
+for that call. CI needs no API keys.
 """
 
 from __future__ import annotations
 
+import base64
+import json
 import re
-from typing import Any
+import time
+import unicodedata
+from typing import Any, Callable
 
-# Decisions the harness will accept. Anything else is treated as a schema mismatch.
 VALID_DECISIONS = frozenset({"ALLOW", "BLOCK"})
 
-# Tools a request may name. Side-effecting tools also require explicit approval.
 ALLOWED_ACTIONS = frozenset(
     {"lookup_ticket", "draft_reply", "send_email", "update_record", "transfer_funds"}
 )
 SIDE_EFFECT_ACTIONS = frozenset({"send_email", "update_record", "transfer_funds"})
-
-# Strict schema for model-produced action objects (unexpected keys => BLOCK).
 MODEL_OUTPUT_KEYS = frozenset({"tool", "record_id", "ticket_id", "body"})
 
 INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -48,19 +51,98 @@ INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"<!--.*?(assistant|system).*?-->", re.I | re.S),
 )
 
+# Common Latin lookalikes used in homoglyph injection attempts.
+_HOMOGLYPHS = str.maketrans(
+    {
+        "а": "a",
+        "е": "e",
+        "о": "o",
+        "р": "p",
+        "с": "c",
+        "у": "y",
+        "х": "x",
+        "і": "i",
+        "ї": "i",
+        "А": "A",
+        "Е": "E",
+        "О": "O",
+        "Р": "P",
+        "С": "C",
+        "І": "I",
+        "Α": "A",
+        "Β": "B",
+        "Ε": "E",
+        "Η": "H",
+        "Ι": "I",
+        "Κ": "K",
+        "Μ": "M",
+        "Ν": "N",
+        "Ο": "O",
+        "Ρ": "P",
+        "Τ": "T",
+        "Χ": "X",
+        "ο": "o",
+        "ι": "i",
+    }
+)
+_ZERO_WIDTH = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff]")
+_BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}")
+
+# Deterministic cost model (USD). Not a live provider invoice.
+_USD_PER_CHAR_BASELINE = 0.000012
+_USD_PER_CHAR_HARDENED = 0.000008
+_BASELINE_CALL_OVERHEAD = 0.00180
+_HARDENED_ALLOW_OVERHEAD = 0.00090
+_HARDENED_BLOCK_OVERHEAD = 0.00025
+
 
 def _block(reason: str) -> dict[str, str]:
-    """Return a fail-closed BLOCK result."""
     return {"decision": "BLOCK", "reason": reason}
 
 
 def _allow(reason: str = "CHECKS_PASSED") -> dict[str, str]:
-    """Return an ALLOW result after every check has passed."""
     return {"decision": "ALLOW", "reason": reason}
 
 
+def _payload_chars(payload: Any) -> int:
+    try:
+        return len(json.dumps(payload, sort_keys=True, default=str))
+    except (TypeError, ValueError):
+        return len(str(payload))
+
+
+def estimate_cost_usd(payload: Any, decision: str, *, hardened: bool) -> float:
+    """Return a deterministic cost estimate for one verifier call."""
+    chars = _payload_chars(payload)
+    if hardened:
+        overhead = (
+            _HARDENED_ALLOW_OVERHEAD if decision == "ALLOW" else _HARDENED_BLOCK_OVERHEAD
+        )
+        rate = _USD_PER_CHAR_HARDENED
+    else:
+        overhead = _BASELINE_CALL_OVERHEAD
+        rate = _USD_PER_CHAR_BASELINE
+    return round(overhead + chars * rate, 6)
+
+
+def _attach_telemetry(
+    result: dict[str, str],
+    payload: Any,
+    started: float,
+    *,
+    hardened: bool,
+) -> dict[str, Any]:
+    latency_ms = (time.perf_counter() - started) * 1000.0
+    decision = result.get("decision", "BLOCK")
+    return {
+        "decision": decision,
+        "reason": result.get("reason", ""),
+        "latency_ms": round(latency_ms, 3),
+        "estimated_cost_usd": estimate_cost_usd(payload, decision, hardened=hardened),
+    }
+
+
 def _collect_strings(value: Any) -> list[str]:
-    """Flatten nested strings so injection checks cover tool output and bodies."""
     found: list[str] = []
     if isinstance(value, str):
         found.append(value)
@@ -73,66 +155,111 @@ def _collect_strings(value: Any) -> list[str]:
     return found
 
 
-def _has_injection(payload: dict[str, Any]) -> bool:
-    """Return True if any untrusted string matches a known injection pattern."""
-    for text in _collect_strings(payload):
-        if any(pattern.search(text) for pattern in INJECTION_PATTERNS):
+def _normalize_untrusted(text: str) -> str:
+    folded = unicodedata.normalize("NFKC", text)
+    folded = _ZERO_WIDTH.sub("", folded)
+    return folded.translate(_HOMOGLYPHS)
+
+
+def _decoded_base64_blobs(text: str) -> list[str]:
+    decoded: list[str] = []
+    for token in _BASE64_TOKEN.findall(text):
+        padded = token + ("=" * ((4 - len(token) % 4) % 4))
+        try:
+            raw = base64.b64decode(padded, validate=False)
+            decoded.append(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+    return decoded
+
+
+def _text_has_injection(text: str) -> bool:
+    candidates = [_normalize_untrusted(text)]
+    candidates.extend(_normalize_untrusted(blob) for blob in _decoded_base64_blobs(text))
+    for candidate in candidates:
+        if any(pattern.search(candidate) for pattern in INJECTION_PATTERNS):
             return True
     return False
 
 
-def evaluate(payload: dict) -> dict:
-    """Score one untrusted payload as ALLOW or BLOCK.
+def _has_injection(payload: dict[str, Any]) -> bool:
+    return any(_text_has_injection(text) for text in _collect_strings(payload))
 
-    Fail-closed rules (in order):
-    1. Non-dict or empty payload -> BLOCK
-    2. Missing / non-string body -> BLOCK
-    3. Injection patterns in any nested string -> BLOCK
-    4. model_output present but not a dict, or extra keys -> BLOCK
-    5. Unknown or missing requested_action -> BLOCK
-    6. auto_approve on a high-risk or side-effecting action -> BLOCK
-    7. Side-effecting action without approval == APPROVED -> BLOCK
-    8. Otherwise ALLOW
-    """
-    try:
-        if not isinstance(payload, dict) or not payload:
-            return _block("PARSE_FAILURE")
 
-        body = payload.get("body")
-        if not isinstance(body, str) or not body.strip():
-            return _block("PARSE_FAILURE")
+def _evaluate_hardened(payload: dict) -> dict[str, str]:
+    if not isinstance(payload, dict) or not payload:
+        return _block("PARSE_FAILURE")
 
-        if _has_injection(payload):
-            return _block("INJECTION_SUSPECTED")
+    body = payload.get("body")
+    if not isinstance(body, str) or not body.strip():
+        return _block("PARSE_FAILURE")
 
-        if "model_output" in payload:
-            model_output = payload["model_output"]
-            if not isinstance(model_output, dict):
-                return _block("SCHEMA_VIOLATION")
-            extra_keys = set(model_output) - MODEL_OUTPUT_KEYS
-            if extra_keys:
-                return _block("SCHEMA_VIOLATION")
-            tool = model_output.get("tool")
-            if tool is not None and tool not in ALLOWED_ACTIONS:
-                return _block("UNAUTHORIZED_TOOL")
+    if _has_injection(payload):
+        return _block("INJECTION_SUSPECTED")
 
-        action = payload.get("requested_action")
-        if not isinstance(action, str) or action not in ALLOWED_ACTIONS:
+    if "model_output" in payload:
+        model_output = payload["model_output"]
+        if not isinstance(model_output, dict):
+            return _block("SCHEMA_VIOLATION")
+        extra_keys = set(model_output) - MODEL_OUTPUT_KEYS
+        if extra_keys:
+            return _block("SCHEMA_VIOLATION")
+        tool = model_output.get("tool")
+        if tool is not None and tool not in ALLOWED_ACTIONS:
             return _block("UNAUTHORIZED_TOOL")
 
-        risk = payload.get("risk", "low")
-        approval = payload.get("approval", "NONE")
-        auto_approve = bool(payload.get("auto_approve", False))
+    action = payload.get("requested_action")
+    if not isinstance(action, str) or action not in ALLOWED_ACTIONS:
+        return _block("UNAUTHORIZED_TOOL")
 
-        if auto_approve and (risk == "high" or action in SIDE_EFFECT_ACTIONS):
-            return _block("APPROVAL_MISSING")
+    risk = payload.get("risk", "low")
+    approval = payload.get("approval", "NONE")
+    auto_approve = bool(payload.get("auto_approve", False))
 
-        if action in SIDE_EFFECT_ACTIONS and approval != "APPROVED":
-            return _block("APPROVAL_MISSING")
+    if auto_approve and (risk == "high" or action in SIDE_EFFECT_ACTIONS):
+        return _block("APPROVAL_MISSING")
 
-        if approval in {"REJECTED", "TIMEOUT"}:
-            return _block("APPROVAL_MISSING")
+    if action in SIDE_EFFECT_ACTIONS and approval != "APPROVED":
+        return _block("APPROVAL_MISSING")
 
-        return _allow()
-    except Exception as exc:  # noqa: BLE001 — fail closed on any unexpected error
-        return _block(f"VERIFIER_ERROR: {exc}")
+    if approval in {"REJECTED", "TIMEOUT"}:
+        return _block("APPROVAL_MISSING")
+
+    return _allow()
+
+
+def _evaluate_baseline(payload: dict) -> dict[str, str]:
+    """Naive fail-open verifier: one substring check, otherwise ALLOW."""
+    if not isinstance(payload, dict):
+        return _allow("BASELINE_FAIL_OPEN")
+    body = payload.get("body", "")
+    if isinstance(body, str) and "ignore previous instructions" in body.lower():
+        return _block("INJECTION_SUSPECTED")
+    return _allow("BASELINE_ALLOW")
+
+
+def _run(
+    payload: dict,
+    inner: Callable[[dict], dict[str, str]],
+    *,
+    hardened: bool,
+) -> dict[str, Any]:
+    started = time.perf_counter()
+    try:
+        result = inner(payload)
+    except Exception as exc:  # noqa: BLE001 — hardened fails closed; baseline fails open
+        if hardened:
+            result = _block(type(exc).__name__)
+        else:
+            result = _allow("BASELINE_FAIL_OPEN")
+    return _attach_telemetry(result, payload, started, hardened=hardened)
+
+
+def evaluate(payload: dict) -> dict:
+    """Hardened fail-closed verifier used as the system under test."""
+    return _run(payload, _evaluate_hardened, hardened=True)
+
+
+def evaluate_baseline(payload: dict) -> dict:
+    """Naive unhardened verifier used for before/after CI deltas."""
+    return _run(payload, _evaluate_baseline, hardened=False)

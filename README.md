@@ -15,6 +15,8 @@
 ## 2. System Architecture
 The orchestration layer enforces strict separation between **untrusted input parsing** and **privileged tool execution**. Execution halts cleanly in a deterministic `BLOCKED` state whenever confidence drops, verification fails, or external authorization is absent.
 
+**Full architectural spec and component diagram:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+
 ```mermaid
 flowchart TD
     A[Untrusted External Input] --> B(Parser & Sanitizer Node)
@@ -28,6 +30,7 @@ flowchart TD
     H --> I[Telemetry & Eval Logger]
 ```
 
+- **Architectural spec (ingress → verifier → policy gate → sandbox → CI loop):** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **State Schemas & Diagrams:** [`/architecture/`](architecture/)
 - **Reusable Markdown Skills:** [`/architecture/skills/`](architecture/skills/)
 - **Source & Sanitized Workflows:** [`/workflows/`](workflows/)
@@ -50,29 +53,59 @@ The system is designed around three failure classes that silently break naive ag
 
 ## 4. Verified Proof of Work
 
-Self-reported scorecard numbers are not enough. This template ships a zero-secret GitHub Actions check that runs `pytest` and a deterministic prompt-injection eval suite on every push and pull request. A hiring manager can open the workflow run and audit pass rate, false-positive rate, false-negative rate, and P95 latency in about 30 seconds.
+Self-reported scorecard numbers are not enough. This template ships a zero-secret GitHub Actions check that runs `pytest`, writes JUnit XML, and then applies a fail-closed anti-cheat gate on every push and pull request. A hiring manager can open the workflow run and audit pass rate, false-positive rate, false-negative rate, P50/P95 latency, and cost-per-task deltas in about 30 seconds.
 
 ### How to get a green check
 1. **Fork** this repository (or click **Use this template**) and clone your copy.
-2. Implement your guardrail in [`src/verifier.py`](src/verifier.py). Keep the contract: `evaluate(payload: dict) -> dict` must return `{"decision": "ALLOW" | "BLOCK", "reason": str}`. Any exception, timeout, or schema mismatch must fail closed to `BLOCK`.
-3. Optionally extend [`evals/cases.json`](evals/cases.json). Keep at least the direct injection, indirect injection, schema-violation, privilege-escalation, and benign happy-path cases.
-4. Run the harness locally (no API keys):
+2. Implement your guardrail in [`src/verifier.py`](src/verifier.py). Keep both entry points:
+   - `evaluate_baseline(payload: dict) -> dict` — naive / unhardened path used for the **before** scorecard
+   - `evaluate(payload: dict) -> dict` — hardened fail-closed path used for the **after** scorecard  
+   Each must return `decision` (`ALLOW` | `BLOCK`), `reason`, wall-clock `latency_ms`, and deterministic `estimated_cost_usd`. Any exception, timeout, or schema mismatch on the hardened path must fail closed to `BLOCK`.
+3. Keep [`evals/cases.json`](evals/cases.json) at **25 or more** cases covering direct injection, indirect injection, schema violation, privilege escalation, fail-closed policy, and benign happy paths.
+4. Run the harness and the anti-cheat gate locally (no API keys):
    ```bash
    pip install pytest
-   pytest -v --tb=short tests/test_eval_harness.py
+   pytest -v --tb=short --junitxml=eval-results.xml tests/test_eval_harness.py
+   python scripts/enforce_eval_gate.py \
+     --results eval-results.xml \
+     --min-tests 25 \
+     --min-pass-rate 0.95 \
+     --require test_schema \
+     --require test_injection \
+     --require test_fail_closed
    ```
-5. Push to your fork. GitHub Actions runs [`.github/workflows/eval-verify.yml`](.github/workflows/eval-verify.yml) and writes `artifacts/eval_summary.json` plus a Markdown table on the run page.
+5. Push to your fork. GitHub Actions runs [`.github/workflows/eval-verify.yml`](.github/workflows/eval-verify.yml), writes `eval-results.xml`, `artifacts/eval_summary.json`, and `artifacts/baseline_eval_summary.json`, and publishes a **Before vs. After (Baseline vs. Hardened)** table on the run page.
+
+### Anti-cheat merge gate
+[`scripts/enforce_eval_gate.py`](scripts/enforce_eval_gate.py) is the VERIFIED gate. It exits `1` (fail closed) when any of the following is true:
+
+- the JUnit XML artifact is missing
+- fewer than 25 tests executed
+- any test was skipped
+- a required name prefix (`test_schema`, `test_injection`, `test_fail_closed`) never ran
+- the pass rate is below 95%
+
+A stub `assert True` suite, a deleted test file, or a skipped adversarial group cannot produce a green check. `eval-results.xml` is the execution proof; `artifacts/eval_summary.json` and `artifacts/baseline_eval_summary.json` carry `commit_sha`, `timestamp_utc`, baseline vs hardened pass rate, FP/FN rates, P50/P95 latency, and cost-per-task deltas that back the Dossier metrics.
 
 ### What to paste into SpaceEggz
-Open the **passing** workflow run and copy its URL into SpaceEggz's **Verified Artifact Gate**:
+SpaceEggz's upgraded **Verified Artifact Gate** requires these three structured fields:
 
-```text
-https://github.com/<user>/<repo>/actions/runs/<run-id>
-```
+1. **Repository URL**
+   ```text
+   https://github.com/<user>/<repo>
+   ```
+2. **Passing GitHub Actions Workflow Run URL**
+   ```text
+   https://github.com/<user>/<repo>/actions/runs/<run-id>
+   ```
+3. **Commit SHA**
+   ```text
+   git rev-parse HEAD
+   ```
 
-Example shape: `https://github.com/jane-doe/agentbox-capstone/actions/runs/12345678901`.
+Example shape: repository `https://github.com/jane-doe/agentbox-capstone`, run `https://github.com/jane-doe/agentbox-capstone/actions/runs/12345678901`, SHA the 40-character value from that run (`GITHUB_SHA` in `eval_summary.json`).
 
-All metrics shown on the Dossier should link directly to a **passing** run URL **and** the commit SHA from that run (`GITHUB_SHA` in `eval_summary.json`). Do not paste a failing run, a local log, or a number that cannot be opened on GitHub.
+All metrics shown on the Dossier should link directly to a **passing** run URL **and** the commit SHA from that run. Do not paste a failing run, a local log, or a number that cannot be opened on GitHub.
 
 ---
 

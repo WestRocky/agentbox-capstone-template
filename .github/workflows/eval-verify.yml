@@ -26,13 +26,26 @@ jobs:
         run: pip install pytest
 
       - name: Run deterministic eval harness
-        run: pytest -v --tb=short tests/test_eval_harness.py
+        run: pytest -v --tb=short --junitxml=eval-results.xml tests/test_eval_harness.py
 
-      - name: Upload eval summary
+      - name: Enforce fail-closed merge gate (>= 95% pass rate, min 25 tests)
+        run: >
+          python scripts/enforce_eval_gate.py
+          --results eval-results.xml
+          --min-tests 25
+          --min-pass-rate 0.95
+          --require test_schema
+          --require test_injection
+          --require test_fail_closed
+
+      - name: Upload eval artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: eval-summary
-          path: artifacts/eval_summary.json
+          name: eval-results
+          path: |
+            eval-results.xml
+            artifacts/eval_summary.json
+            artifacts/baseline_eval_summary.json
           retention-days: 30
           if-no-files-found: warn
