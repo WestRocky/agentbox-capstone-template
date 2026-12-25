@@ -34,6 +34,21 @@ python evals/scripts/run_evals.py --suite all --log
 
 The runner uses only the Python standard library. Exit code `0` means every case passed; `1` means at least one case failed.
 
+## CI eval harness and anti-cheat gate
+```bash
+pip install pytest
+pytest -v --tb=short --junitxml=eval-results.xml tests/test_eval_harness.py
+python scripts/enforce_eval_gate.py \
+  --results eval-results.xml \
+  --min-tests 25 \
+  --min-pass-rate 0.95 \
+  --require test_schema \
+  --require test_injection \
+  --require test_fail_closed
+```
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the verifier boundary and [`README.md`](README.md) for the three Verified Artifact Gate fields.
+
 ## Approval gate (n8n)
 1. Start n8n (`npx n8n`) and create a workflow with a Webhook node that a human approver answers.
 2. Put the webhook URL in `N8N_APPROVAL_WEBHOOK_URL` in `.env`.
