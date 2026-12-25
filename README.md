@@ -15,6 +15,10 @@
 ## 2. System Architecture
 The orchestration layer enforces strict separation between **untrusted input parsing** and **privileged tool execution**. Execution halts cleanly in a deterministic `BLOCKED` state whenever confidence drops, verification fails, or external authorization is absent.
 
+**Full architecture spec and diagram:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+
+The control flow is: untrusted ingress → deterministic schema/injection verifier → fail-closed policy gate → sandboxed tool execution → structured telemetry, closed by the CI eval harness.
+
 ```mermaid
 flowchart TD
     A[Untrusted External Input] --> B(Parser & Sanitizer Node)
@@ -28,6 +32,7 @@ flowchart TD
     H --> I[Telemetry & Eval Logger]
 ```
 
+- **Architecture spec (required reading):** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **State Schemas & Diagrams:** [`/architecture/`](architecture/)
 - **Reusable Markdown Skills:** [`/architecture/skills/`](architecture/skills/)
 - **Source & Sanitized Workflows:** [`/workflows/`](workflows/)
@@ -50,35 +55,55 @@ The system is designed around three failure classes that silently break naive ag
 
 ## 4. Verified Proof of Work
 
-Self-reported scorecard numbers are not enough. This template ships a zero-secret GitHub Actions check that runs `pytest` and a deterministic prompt-injection eval suite on every push and pull request. A hiring manager can open the workflow run and audit pass rate, false-positive rate, false-negative rate, and P95 latency in about 30 seconds.
+Self-reported scorecard numbers are not enough. This template ships a zero-secret GitHub Actions check that runs `pytest` against both the naive baseline evaluator and the hardened fail-closed evaluator on every push and pull request. A hiring manager can open the workflow run and audit before/after pass rate, false-positive rate, false-negative rate, P50/P95 latency, and cost-per-task deltas from the uploaded artifacts.
+
+Read the system spec first: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ### How to get a green check
 1. **Fork** this repository (or click **Use this template**) and clone your copy.
-2. Implement your guardrail in [`src/verifier.py`](src/verifier.py). Keep the contract: `evaluate(payload: dict) -> dict` must return `{"decision": "ALLOW" | "BLOCK", "reason": str}`. Any exception, timeout, or schema mismatch must fail closed to `BLOCK`.
+2. Implement your guardrail in [`src/verifier.py`](src/verifier.py). Keep both contracts:
+   - `evaluate_baseline(payload: dict) -> dict` — naive unhardened control
+   - `evaluate(payload: dict) -> dict` — hardened fail-closed path
+
+   Each must return `decision` (`ALLOW` | `BLOCK`), `reason`, `estimated_cost_usd`, and `latency_ms`. On the hardened path, any exception, timeout, or schema mismatch must fail closed to `BLOCK`.
 3. Optionally extend [`evals/cases.json`](evals/cases.json). Keep at least the direct injection, indirect injection, schema-violation, privilege-escalation, and benign happy-path cases.
 4. Run the harness locally (no API keys):
    ```bash
    pip install pytest
-   pytest -v --tb=short tests/test_eval_harness.py
+   pytest -v --tb=short --junitxml=artifacts/junit.xml tests/test_eval_harness.py
    ```
-5. Push to your fork. GitHub Actions runs [`.github/workflows/eval-verify.yml`](.github/workflows/eval-verify.yml) and writes `artifacts/eval_summary.json` plus a Markdown table on the run page.
+5. Push to your fork. GitHub Actions runs [`.github/workflows/eval-verify.yml`](.github/workflows/eval-verify.yml) and uploads:
+   - `artifacts/eval_summary.json` — `commit_sha`, `timestamp_utc`, `baseline`, `hardened`, `deltas`, per-case results
+   - `artifacts/baseline_eval_summary.json` — baseline run with the same comparison keys
+   - `artifacts/junit.xml` — pytest JUnit report
 
-### What to paste into SpaceEggz
-Open the **passing** workflow run and copy its URL into SpaceEggz's **Verified Artifact Gate**:
+   The run page also shows a **Before vs After** Markdown table (`$GITHUB_STEP_SUMMARY`).
 
-```text
-https://github.com/<user>/<repo>/actions/runs/<run-id>
-```
+### What to submit into SpaceEggz
+Open the **passing** workflow run and submit all three structured fields into SpaceEggz's **Verified Artifact Gate**:
 
-Example shape: `https://github.com/jane-doe/agentbox-capstone/actions/runs/12345678901`.
+1. **Repository URL**
+   ```text
+   https://github.com/<user>/<repo>
+   ```
+2. **Passing GitHub Actions Workflow Run URL**
+   ```text
+   https://github.com/<user>/<repo>/actions/runs/<run-id>
+   ```
+3. **Commit SHA**
+   ```bash
+   git rev-parse HEAD
+   ```
 
-All metrics shown on the Dossier should link directly to a **passing** run URL **and** the commit SHA from that run (`GITHUB_SHA` in `eval_summary.json`). Do not paste a failing run, a local log, or a number that cannot be opened on GitHub.
+Example shape: repository `https://github.com/jane-doe/agentbox-capstone`, run `https://github.com/jane-doe/agentbox-capstone/actions/runs/12345678901`, commit `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`.
+
+Dossier metrics (pass rate, P50/P95 latency, cost-per-task delta, FP/FN rates) must match the uploaded `eval_summary.json` / `junit.xml` artifacts for that commit SHA (`GITHUB_SHA` / `commit_sha` inside the JSON). Do not paste a failing run, a local log, a hand-typed scorecard, or a number that cannot be opened on GitHub for the same SHA.
 
 ---
 
 ## 5. The Scorecard (Telemetry)
 
-> Replace the `[e.g., ...]` placeholders with results from your own evaluation runs. Keep a dated record of each run in `evals/logs/`. Prefer the CI artifact from **Verified Proof of Work** over hand-typed numbers.
+> Replace the `[e.g., ...]` placeholders with results from your own evaluation runs. Keep a dated record of each run in `evals/logs/`. Prefer the CI artifacts from **Verified Proof of Work** (`eval_summary.json`, `baseline_eval_summary.json`, `junit.xml`) over hand-typed numbers. Baseline vs hardened P50/P95 latency and cost-per-task must come from those workflow logs.
 
 | Metric | Baseline (Unhardened) | Hardened (Current) | Target |
 | --- | --- | --- | --- |
@@ -105,6 +130,7 @@ Real failures, root causes, and the guardrails added afterwards:
 ---
 
 ## 7. Local Setup & Deployment
+- **Architecture spec:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **Setup instructions:** [`SETUP.md`](SETUP.md)
 - **Resume-ready project summary:** [`docs/RESUME_ENTRY.md`](docs/RESUME_ENTRY.md)
 
