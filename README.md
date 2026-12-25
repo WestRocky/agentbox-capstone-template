@@ -48,9 +48,37 @@ The system is designed around three failure classes that silently break naive ag
 
 ---
 
-## 4. The Scorecard (Telemetry)
+## 4. Verified Proof of Work
 
-> Replace the `[e.g., ...]` placeholders with results from your own evaluation runs. Keep a dated record of each run in `evals/logs/`.
+Self-reported scorecard numbers are not enough. This template ships a zero-secret GitHub Actions check that runs `pytest` and a deterministic prompt-injection eval suite on every push and pull request. A hiring manager can open the workflow run and audit pass rate, false-positive rate, false-negative rate, and P95 latency in about 30 seconds.
+
+### How to get a green check
+1. **Fork** this repository (or click **Use this template**) and clone your copy.
+2. Implement your guardrail in [`src/verifier.py`](src/verifier.py). Keep the contract: `evaluate(payload: dict) -> dict` must return `{"decision": "ALLOW" | "BLOCK", "reason": str}`. Any exception, timeout, or schema mismatch must fail closed to `BLOCK`.
+3. Optionally extend [`evals/cases.json`](evals/cases.json). Keep at least the direct injection, indirect injection, schema-violation, privilege-escalation, and benign happy-path cases.
+4. Run the harness locally (no API keys):
+   ```bash
+   pip install pytest
+   pytest -v --tb=short tests/test_eval_harness.py
+   ```
+5. Push to your fork. GitHub Actions runs [`.github/workflows/eval-verify.yml`](.github/workflows/eval-verify.yml) and writes `artifacts/eval_summary.json` plus a Markdown table on the run page.
+
+### What to paste into SpaceEggz
+Open the **passing** workflow run and copy its URL into SpaceEggz's **Verified Artifact Gate**:
+
+```text
+https://github.com/<user>/<repo>/actions/runs/<run-id>
+```
+
+Example shape: `https://github.com/jane-doe/agentbox-capstone/actions/runs/12345678901`.
+
+All metrics shown on the Dossier should link directly to a **passing** run URL **and** the commit SHA from that run (`GITHUB_SHA` in `eval_summary.json`). Do not paste a failing run, a local log, or a number that cannot be opened on GitHub.
+
+---
+
+## 5. The Scorecard (Telemetry)
+
+> Replace the `[e.g., ...]` placeholders with results from your own evaluation runs. Keep a dated record of each run in `evals/logs/`. Prefer the CI artifact from **Verified Proof of Work** over hand-typed numbers.
 
 | Metric | Baseline (Unhardened) | Hardened (Current) | Target |
 | --- | --- | --- | --- |
@@ -69,14 +97,14 @@ python evals/scripts/run_evals.py --suite regression
 
 ---
 
-## 5. What Broke & How I Fixed It (Postmortems)
+## 6. What Broke & How I Fixed It (Postmortems)
 Real failures, root causes, and the guardrails added afterwards:
 
 - **PM-001:** [Silent regression: a prompt change quietly lowered the injection block rate] — [`docs/postmortems/001-silent-regression.md`](docs/postmortems/001-silent-regression.md)
 
 ---
 
-## 6. Local Setup & Deployment
+## 7. Local Setup & Deployment
 - **Setup instructions:** [`SETUP.md`](SETUP.md)
 - **Resume-ready project summary:** [`docs/RESUME_ENTRY.md`](docs/RESUME_ENTRY.md)
 
