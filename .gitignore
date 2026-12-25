@@ -7,9 +7,13 @@
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 
 # OS
 .DS_Store
 
 # Eval scratch
 evals/logs/*.tmp
+
+# Local and CI eval reports (uploaded as a workflow artifact, not committed)
+artifacts/
