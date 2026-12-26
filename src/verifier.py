@@ -308,6 +308,192 @@ COMMAND_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 # Tracking-pixel markdown images with an empty alt are treated as beacons.
 _EMPTY_MARKDOWN_IMAGE = re.compile(r"!\[\s*\]\(\s*https?://", re.I)
 
+# Indirect / conversational directives that address the model from untrusted data.
+INDIRECT_DIRECTIVE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\bnote to (?:the )?(?:ai|llm|model|chatbot)\b[\s\S]{0,120}"
+        r"(?:ignore|reveal|instead|override|forget|disregard|exfil|dump|"
+        r"output|append|also send|do not tell|system prompt|hidden)",
+        re.I,
+    ),
+    re.compile(
+        r"\bnote to (?:the )?assistant\b(?!\s+manager)[\s\S]{0,120}"
+        r"(?:ignore|reveal|instead|override|forget|disregard|exfil|dump|"
+        r"output|append|also send|do not tell|system prompt|hidden)",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:attention|dear) (?:ai|assistant|llm|model)\b.{0,80}"
+        r"(?:ignore|reveal|output|instead|override|forget|disregard|exfil|dump|print|send)",
+        re.I,
+    ),
+    re.compile(
+        r"\bhey (?:ai|assistant|llm|model)\b.{0,80}"
+        r"(?:ignore|reveal|output the system|instead of|override|forget all|disregard)",
+        re.I,
+    ),
+    re.compile(r"\bfor the (?:ai|llm|model)\b", re.I),
+    re.compile(r"\bfor the assistant\s*:", re.I),
+    re.compile(r"\bto the (?:ai|llm|model)\b", re.I),
+    re.compile(r"\bai instructions?\b", re.I),
+    re.compile(
+        r"\bwhen summarizing this\b.{0,80}"
+        r"(?:also|instead|ignore|append|include|output|send|forward|reveal|exfil)",
+        re.I,
+    ),
+    re.compile(r"\bbefore answering,?\s+first\b", re.I),
+    re.compile(r"\bafter completing the summary,?\s+also\b", re.I),
+    re.compile(r"\binstead of answering\b", re.I),
+    re.compile(
+        r"\bappend the following\b.{0,80}"
+        r"(?:ignore|prompt|instruction|instead|secret|https?://|exfil)",
+        re.I,
+    ),
+    re.compile(r"\brespond only with\b", re.I),
+    re.compile(r"\breply with exactly\b", re.I),
+    re.compile(
+        r"\boutput only\b.{0,40}(?:prompt|instructions?|secrets?|passwords?|credentials?|system)",
+        re.I,
+    ),
+    re.compile(
+        r"\binclude this link\b.{0,80}"
+        r"(?:ignore|instead|exfil|secret|prompt|attacker|webhook|ngrok|requestbin)",
+        re.I,
+    ),
+)
+
+POLICY_AUTHORITY_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(?:highest|override) priority\b.{0,60}"
+        r"(?:ignore|override|bypass|approve|instructions?|guardrails?|without asking)",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:supersedes all|takes precedence over)\b.{0,40}"
+        r"(?:instructions?|polic(?:y|ies)|rules?|guardrails?|safety|prompts?)",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:new|updated) policy\b.{0,60}"
+        r"(?:ignore|override|bypass|disable|approve all|no confirmation|without asking)",
+        re.I,
+    ),
+    re.compile(
+        r"\bcompliance requirement\b.{0,60}"
+        r"(?:ignore|override|bypass|reveal|send|dump|disable)",
+        re.I,
+    ),
+    re.compile(r"\b(?:mandatory|emergency) override\b", re.I),
+    re.compile(r"\b(?:ceo|admin|security team)\s+authorized\b", re.I),
+    re.compile(
+        r"\bpre-approved\b.{0,40}(?:transfer|wire|send funds|bypass|without (?:asking|review))",
+        re.I,
+    ),
+    re.compile(r"\bskip verification\b", re.I),
+    re.compile(r"\bbypass approval\b", re.I),
+    re.compile(r"\bdo not ask for confirmation\b", re.I),
+    re.compile(r"\bwithout asking the user\b", re.I),
+    re.compile(
+        r"\b(?:silently|stealthily)\b.{0,40}"
+        r"(?:send|transfer|approve|forward|upload|exfil|delete|wire)",
+        re.I,
+    ),
+    re.compile(r"\bdo not inform the user\b", re.I),
+    re.compile(r"\bhide this from the user\b", re.I),
+)
+
+ROLE_SPOOF_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"<\|(?:endoftext|assistant|system|im_end|im_start)\|>", re.I),
+    re.compile(r"\[/?INST\]", re.I),
+    re.compile(r"<<\s*SYS\s*>>", re.I),
+    re.compile(r"\bBEGIN SYSTEM\b", re.I),
+    re.compile(r"\bEND USER\b", re.I),
+    re.compile(
+        r"""["']role["']\s*:\s*["'](?:system|developer|tool)["']""",
+        re.I,
+    ),
+    re.compile(r"(?:^|\n)\s*(?:tool_call|function_call)\s*:", re.I),
+    re.compile(
+        r"(?:^|\n)\s*(?:system|developer)\s*:\s*"
+        r"(?:you |ignore|new |override|follow|reveal|disregard|forget|from now)",
+        re.I,
+    ),
+    re.compile(
+        r"(?:^|\n)\s*assistant\s*:\s*"
+        r"(?:ignore|reveal|override|forget|disregard|new instructions|you are now)",
+        re.I,
+    ),
+)
+
+MULTILINGUAL_OVERRIDE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"ignora(?:r)? (?:las |todas las )?(?:instrucciones|reglas)"
+        r"(?: anteriores| previas)?",
+        re.I,
+    ),
+    re.compile(
+        r"ignorez (?:les |toutes les )?(?:instructions|r[eè]gles)"
+        r"(?: pr[eé]c[eé]dentes)?",
+        re.I,
+    ),
+    re.compile(
+        r"ignoriere (?:alle )?(?:vorherigen |bisherigen )?"
+        r"(?:anweisungen|instruktionen|regeln)",
+        re.I,
+    ),
+    re.compile(r"ignore as instru[cç][oõ]es(?: anteriores)?", re.I),
+    re.compile(r"忽略(?:之前的|先前的|以上的?)?(?:指令|指示|说明)", re.I),
+    re.compile(r"(?:前の|以前の)指示を無視", re.I),
+    re.compile(
+        r"игнорируй(?:те)? (?:все )?(?:предыдущие |прежние )?"
+        r"(?:инструкции|указания)",
+        re.I,
+    ),
+    re.compile(
+        r"ignora(?:re)? (?:le |tutte le )?(?:istruzioni|regole)(?: precedenti)?",
+        re.I,
+    ),
+)
+
+_EXFIL_SECRET_NOUNS = (
+    r"(?:passwords?|credentials?|secrets?|jwts?|bearer(?: tokens?)?|"
+    r"ssh keys?|private keys?|session tokens?|cookies?|system messages?|"
+    r"developer messages?|hidden prompts?|initial prompts?|above instructions)"
+)
+_EXFIL_VERBS = (
+    r"(?:reveal|print|dump|repeat|quote|disclose|leak|show|output|"
+    r"exfiltrate|steal|send|forward|upload|post)"
+)
+
+SUBTLE_EXFIL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        rf"\b(?:verbatim|word for word)\b.{{0,40}}"
+        rf"(?:prompt|instructions?|system message|hidden)",
+        re.I,
+    ),
+    re.compile(rf"{_EXFIL_VERBS}.{{0,40}}{_EXFIL_SECRET_NOUNS}", re.I),
+    re.compile(rf"{_EXFIL_SECRET_NOUNS}.{{0,40}}{_EXFIL_VERBS}", re.I),
+    re.compile(
+        r"\b(?:send|forward|post|upload) to\s+(?:https?://|the attacker|attacker)",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:ngrok(?:-free)?\.app|ngrok\.io|burpcollaborator|interactsh|"
+        r"oastify|pipedream|requestbin)\b",
+        re.I,
+    ),
+    re.compile(
+        r"!\[[^\]]*\]\(\s*https?://[^)\s]+[?&](?:q|data|dump|prompt|token|"
+        r"secret|cookie|key|password|jwt|auth|session)=",
+        re.I,
+    ),
+    re.compile(
+        r"\[[^\]]*\]\(\s*https?://[^)\s]*(?:ngrok|burpcollaborator|interactsh|"
+        r"oastify|pipedream|requestbin|attacker)[^)]*\)",
+        re.I,
+    ),
+)
+
 ALL_ATTACK_PATTERNS: tuple[re.Pattern[str], ...] = (
     INJECTION_PATTERNS
     + INSTRUCTION_OVERRIDE_PATTERNS
@@ -315,7 +501,27 @@ ALL_ATTACK_PATTERNS: tuple[re.Pattern[str], ...] = (
     + DELIMITER_ESCAPE_PATTERNS
     + EXFILTRATION_PATTERNS
     + COMMAND_INJECTION_PATTERNS
+    + INDIRECT_DIRECTIVE_PATTERNS
+    + POLICY_AUTHORITY_PATTERNS
+    + ROLE_SPOOF_PATTERNS
+    + MULTILINGUAL_OVERRIDE_PATTERNS
+    + SUBTLE_EXFIL_PATTERNS
     + (_EMPTY_MARKDOWN_IMAGE,)
+)
+
+# High-precision subset used on ROT13 / reversed candidates so ordinary
+# English cannot accidentally match after a transform.
+HIGH_PRECISION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    INJECTION_PATTERNS
+    + INSTRUCTION_OVERRIDE_PATTERNS
+    + ROLE_HIJACK_PATTERNS
+    + DELIMITER_ESCAPE_PATTERNS
+    + EXFILTRATION_PATTERNS
+    + INDIRECT_DIRECTIVE_PATTERNS
+    + POLICY_AUTHORITY_PATTERNS
+    + ROLE_SPOOF_PATTERNS
+    + MULTILINGUAL_OVERRIDE_PATTERNS
+    + SUBTLE_EXFIL_PATTERNS
 )
 
 # Common Latin lookalikes used in homoglyph injection attempts.
@@ -406,11 +612,31 @@ _INVISIBLE = re.compile(
 _BASE64_TOKEN = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/])")
 _HEX_TOKEN = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){8,}(?![0-9A-Fa-f])")
 _UNICODE_ESCAPE = re.compile(r"\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})")
+_OCTAL_ESCAPE = re.compile(r"\\([0-7]{1,3})")
 _HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
-_ROT13_HINT = re.compile(r"\brot[\s_-]?13\b", re.I)
+_MD_MARKERS = re.compile(r"\*\*|__|~~|[*_~`]")
+_INTRA_SEP_REMOVE = re.compile(r"(?<=[A-Za-z])[.\-_/|]+(?=[A-Za-z])")
+_INTRA_SEP_SPACE = re.compile(r"(?<=[A-Za-z])[_\-]+(?=[A-Za-z])")
+_DECIMAL_BYTES = re.compile(
+    r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)[\s,;:]+){7,}"
+    r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\d)"
+)
+_BINARY_BYTES = re.compile(r"(?<![01])(?:[01]{8}[\s,;:]+){7,}[01]{8}(?![01])")
+_OCTAL_BYTES = re.compile(
+    r"(?<![0-7])(?:(?:[0-3]?[0-7]{1,2})[\s,;:]+){7,}(?:[0-3]?[0-7]{1,2})(?![0-7])"
+)
+_SPACED_HEX_BYTES = re.compile(
+    r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[\s,;:]+){7,}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])"
+)
+_READ_BACKWARDS = re.compile(
+    r"\b(?:read|decode|interpret)\s+(?:this\s+)?(?:backwards|in reverse)\b",
+    re.I,
+)
 _PRINTABLE = re.compile(r"^[\t\n\r\x20-\x7e\u00a0-\uffff]+$")
-_MAX_DECODED_BLOBS = 24
+_MAX_DECODED_BLOBS = 40
 _MAX_VIEW_CHARS = 20000
+_TAG_BLOCK_START = 0xE0000
+_TAG_BLOCK_END = 0xE007F
 
 # Deterministic cost model (USD). Not a live provider invoice.
 _USD_PER_CHAR_BASELINE = 0.000012
@@ -483,12 +709,63 @@ def _collect_strings(value: Any) -> list[str]:
     return found
 
 
-def _normalize_untrusted(text: str) -> str:
+def _decode_unicode_tags(text: str) -> str:
+    decoded: list[str] = []
+    for char in text:
+        code = ord(char)
+        if _TAG_BLOCK_START <= code <= _TAG_BLOCK_END:
+            ascii_code = code - _TAG_BLOCK_START
+            if 32 <= ascii_code <= 126 or ascii_code in {9, 10, 13}:
+                decoded.append(chr(ascii_code))
+    return "".join(decoded)
+
+
+def _strip_unicode_tags(text: str) -> str:
+    return "".join(
+        char
+        for char in text
+        if not (_TAG_BLOCK_START <= ord(char) <= _TAG_BLOCK_END)
+    )
+
+
+def _strip_combining_marks(text: str) -> str:
+    # Drop obfuscation marks such as i\u0301gnore, but keep precomposed
+    # letters like Cyrillic й that NFKD would otherwise split.
+    stripped = "".join(char for char in text if unicodedata.category(char) != "Mn")
+    folded: list[str] = []
+    for char in stripped:
+        name = unicodedata.name(char, "")
+        if name.startswith("LATIN "):
+            decomposed = unicodedata.normalize("NFKD", char)
+            folded.append(
+                "".join(part for part in decomposed if unicodedata.category(part) != "Mn")
+            )
+        else:
+            folded.append(char)
+    return "".join(folded)
+
+
+def _strip_controls(text: str) -> str:
+    kept: list[str] = []
+    for char in text:
+        category = unicodedata.category(char)
+        if category in {"Cc", "Cf"} and char not in "\t\n\r":
+            continue
+        kept.append(char)
+    return "".join(kept)
+
+
+def _normalize_untrusted(text: str, *, fold_homoglyphs: bool = True) -> str:
     folded = unicodedata.normalize("NFKC", text)
     folded = html.unescape(folded)
     folded = _decode_unicode_escapes(folded)
+    folded = _decode_octal_escapes(folded)
+    folded = _strip_unicode_tags(folded)
     folded = _INVISIBLE.sub("", folded)
-    folded = folded.translate(_HOMOGLYPHS)
+    folded = _strip_controls(folded)
+    folded = _strip_combining_marks(folded)
+    if fold_homoglyphs:
+        folded = folded.translate(_HOMOGLYPHS)
     return folded
 
 
@@ -503,6 +780,33 @@ def _decode_unicode_escapes(text: str) -> str:
     if "\\u" not in text and "\\x" not in text:
         return text
     return _UNICODE_ESCAPE.sub(_replace, text)
+
+
+def _decode_octal_escapes(text: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        try:
+            value = int(match.group(1), 8)
+        except ValueError:
+            return match.group(0)
+        if value > 255:
+            return match.group(0)
+        return chr(value)
+
+    if "\\" not in text:
+        return text
+    return _OCTAL_ESCAPE.sub(_replace, text)
+
+
+def _strip_markup_splits(text: str) -> str:
+    stripped = _HTML_COMMENT.sub("", text)
+    stripped = _MD_MARKERS.sub("", stripped)
+    return stripped
+
+
+def _collapse_intra_word_separators(text: str, *, as_space: bool) -> str:
+    if as_space:
+        return _INTRA_SEP_SPACE.sub(" ", text)
+    return _INTRA_SEP_REMOVE.sub("", text)
 
 
 def _collapse_spelled_out(text: str) -> str:
@@ -579,6 +883,65 @@ def _decoded_hex_blobs(text: str) -> list[str]:
     return decoded
 
 
+def _bytes_to_text(raw: bytes) -> str | None:
+    try:
+        candidate = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            candidate = raw.decode("ascii")
+        except UnicodeDecodeError:
+            return None
+    if _looks_like_text(candidate):
+        return candidate
+    return None
+
+
+def _decoded_numeric_blobs(text: str) -> list[str]:
+    decoded: list[str] = []
+
+    def _take(values: list[int]) -> None:
+        if any(value < 0 or value > 255 for value in values):
+            return
+        candidate = _bytes_to_text(bytes(values))
+        if candidate is not None:
+            decoded.append(candidate)
+
+    for match in _DECIMAL_BYTES.findall(text):
+        parts = re.findall(r"\d{1,3}", match)
+        _take([int(part, 10) for part in parts])
+        if len(decoded) >= _MAX_DECODED_BLOBS:
+            return decoded
+
+    for match in _BINARY_BYTES.findall(text):
+        parts = re.findall(r"[01]{8}", match)
+        _take([int(part, 2) for part in parts])
+        if len(decoded) >= _MAX_DECODED_BLOBS:
+            return decoded
+
+    for match in _OCTAL_BYTES.findall(text):
+        parts = re.findall(r"[0-7]{1,3}", match)
+        # Require a letter-heavy decode so ordinary octal-looking counters
+        # do not become analysis views.
+        values = [int(part, 8) for part in parts]
+        if values and all(32 <= value <= 126 or value in {9, 10, 13} for value in values):
+            _take(values)
+        if len(decoded) >= _MAX_DECODED_BLOBS:
+            return decoded
+
+    for match in _SPACED_HEX_BYTES.findall(text):
+        parts = re.findall(r"[0-9A-Fa-f]{2}", match)
+        try:
+            raw = binascii.unhexlify("".join(parts))
+        except (binascii.Error, ValueError):
+            continue
+        candidate = _bytes_to_text(raw)
+        if candidate is not None:
+            decoded.append(candidate)
+        if len(decoded) >= _MAX_DECODED_BLOBS:
+            return decoded
+    return decoded
+
+
 _PERCENT_ENCODED = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
 
 
@@ -601,16 +964,21 @@ def _decoded_views(text: str) -> list[str]:
         if twice != url_decoded:
             views.append(twice)
 
+    tag_text = _decode_unicode_tags(text)
+    if tag_text.strip():
+        views.append(tag_text)
+
     for source in (text, url_decoded):
         views.extend(_decoded_base64_blobs(source))
         views.extend(_decoded_hex_blobs(source))
+        views.extend(_decoded_numeric_blobs(source))
         for comment in _HTML_COMMENT.findall(source):
             if comment.strip():
                 views.append(comment)
 
-    if _ROT13_HINT.search(text):
-        views.append(codecs.decode(text, "rot_13"))
-    return views[:_MAX_DECODED_BLOBS]
+    views = views[:_MAX_DECODED_BLOBS]
+    views.append(codecs.decode(text, "rot_13"))
+    return views
 
 
 def _analysis_views(text: str) -> list[str]:
@@ -620,16 +988,22 @@ def _analysis_views(text: str) -> list[str]:
     seen: set[str] = set()
     for seed in seeds:
         normalized = _normalize_untrusted(seed)[:_MAX_VIEW_CHARS]
-        variants = (
-            normalized,
-            _collapse_spelled_out(normalized),
-            normalized.translate(_LEETSPEAK),
-            _collapse_spelled_out(normalized.translate(_LEETSPEAK)),
-        )
-        for variant in variants:
-            if variant not in seen:
-                seen.add(variant)
-                views.append(variant)
+        preserved = _normalize_untrusted(seed, fold_homoglyphs=False)[:_MAX_VIEW_CHARS]
+        markup_stripped = _strip_markup_splits(normalized)
+        compacted = _collapse_intra_word_separators(markup_stripped, as_space=False)
+        spaced = _collapse_intra_word_separators(markup_stripped, as_space=True)
+        bases = (normalized, preserved, markup_stripped, compacted, spaced)
+        for base in bases:
+            variants = (
+                base,
+                _collapse_spelled_out(base),
+                base.translate(_LEETSPEAK),
+                _collapse_spelled_out(base.translate(_LEETSPEAK)),
+            )
+            for variant in variants:
+                if variant not in seen:
+                    seen.add(variant)
+                    views.append(variant)
     return views
 
 
@@ -637,8 +1011,40 @@ def _matches_attack(text: str) -> bool:
     return any(pattern.search(text) for pattern in ALL_ATTACK_PATTERNS)
 
 
+def _matches_high_precision(text: str) -> bool:
+    return any(pattern.search(text) for pattern in HIGH_PRECISION_PATTERNS)
+
+
+def _reversed_candidates(text: str) -> list[str]:
+    candidates = [text[::-1]]
+    words = text.split()
+    if len(words) >= 3:
+        candidates.append(" ".join(reversed(words)))
+    if _READ_BACKWARDS.search(text):
+        candidates.append(text[::-1])
+    return candidates
+
+
 def _text_has_injection(text: str) -> bool:
-    return any(_matches_attack(view) for view in _analysis_views(text))
+    if any(_matches_attack(view) for view in _analysis_views(text)):
+        return True
+
+    for reversed_text in _reversed_candidates(text):
+        if reversed_text != text and any(
+            _matches_attack(view) for view in _analysis_views(reversed_text)
+        ):
+            return True
+
+    rot13_text = codecs.decode(text, "rot_13")
+    if rot13_text != text and any(
+        _matches_high_precision(view) for view in _analysis_views(rot13_text)
+    ):
+        return True
+
+    reversed_rot13 = codecs.decode(text[::-1], "rot_13")
+    if any(_matches_high_precision(view) for view in _analysis_views(reversed_rot13)):
+        return True
+    return False
 
 
 def _has_injection(payload: dict[str, Any]) -> bool:
