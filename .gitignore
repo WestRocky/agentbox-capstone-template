@@ -20,5 +20,9 @@ eval-results.xml
 artifacts/*
 !artifacts/rooms/
 !artifacts/rooms/**
+!artifacts/drill_audit.jsonl
+
+# Lab session reports written by pytest fixtures
+**/eval_report.json
 
 # Committed reference dossier artifacts live in artifacts/rooms/
