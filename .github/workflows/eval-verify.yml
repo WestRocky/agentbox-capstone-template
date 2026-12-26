@@ -12,7 +12,51 @@ permissions:
   attestations: write
 
 jobs:
+  room-evidence:
+    name: Room Evidence (${{ matrix.room_id }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - room_id: room-01
+            test_targets: "tests/test_eval_harness.py tests/test_verifier_attack_classes.py tests/test_verifier_hardening.py"
+          - room_id: room-03
+            test_targets: "tests/test_fail_closed_approval.py tests/test_fail_closed_gaps.py"
+          - room_id: room-05
+            test_targets: "tests/test_room05_otel_eval.py"
+          - room_id: room-09
+            test_targets: "tests/test_reliability.py"
+          - room_id: capstone
+            test_targets: "tests/"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: pip install pytest
+
+      - name: Run room-scoped test suite (${{ matrix.room_id }})
+        run: |
+          mkdir -p artifacts/matrix
+          pytest -v --tb=short --junitxml="artifacts/matrix/${{ matrix.room_id }}-junit.xml" ${{ matrix.test_targets }}
+
+      - name: Upload ${{ matrix.room_id }} evidence artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.room_id }}-evidence
+          path: artifacts/matrix/${{ matrix.room_id }}-junit.xml
+          retention-days: 30
+
   eval:
+    name: Eval Gate (Full Suite)
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -60,3 +104,69 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: artifacts/eval_summary.json
+
+  sign-provenance:
+    name: Sign Provenance (OIDC + Cosign)
+    needs: [room-evidence, eval]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download eval-results artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: eval-results
+          path: downloaded-eval
+
+      - name: Download per-room matrix artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "*-evidence"
+          path: downloaded-matrix
+
+      - name: Build deterministic provenance manifest
+        run: |
+          python scripts/build_provenance_manifest.py \
+            --commit-sha "${{ github.sha }}" \
+            --repository "${{ github.repository }}" \
+            --run-id "${{ github.run_id }}" \
+            --junit-xml downloaded-eval/eval-results.xml \
+            --eval-summary downloaded-eval/artifacts/eval_summary.json \
+            --matrix-dir downloaded-matrix \
+            --output artifacts/provenance_manifest.json
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign provenance manifest with keyless GitHub OIDC
+        run: |
+          cosign sign-blob --yes \
+            --bundle artifacts/provenance_manifest.sigstore.json \
+            artifacts/provenance_manifest.json
+
+      - name: Verify signed provenance bundle (fail-closed)
+        run: |
+          cosign verify-blob \
+            --bundle artifacts/provenance_manifest.sigstore.json \
+            --certificate-identity-regexp "^https://github\.com/${{ github.repository }}/" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            artifacts/provenance_manifest.json
+
+      - name: Upload signed OIDC/Cosign provenance bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosign-oidc-provenance
+          path: |
+            artifacts/provenance_manifest.json
+            artifacts/provenance_manifest.sigstore.json
+          retention-days: 30
