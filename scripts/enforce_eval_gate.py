@@ -31,7 +31,13 @@ DEFAULT_REQUIRED_PREFIXES = [
     "test_injection",
     "test_fail_closed",
     "test_idempotency",
+    "test_swarm_caps",
+    "test_retrieval_eval",
 ]
+ZERO_FAILURE_GROUPS = (
+    "test_swarm_caps",
+    "test_retrieval_eval",
+)
 DEFAULT_MIN_TESTS = 60
 DEFAULT_MIN_CASES = 60
 LATENCY_FIELDS = (
@@ -156,6 +162,24 @@ def enforce_gate(
     for prefix in required_prefixes:
         if not any(prefix in n for n in executed_names):
             print(f"FAIL-CLOSED: Required test group matching '{prefix}' did not run.")
+            return 1
+
+    for prefix in ZERO_FAILURE_GROUPS:
+        group = [tc for tc in testcases if prefix in tc.attrib.get("name", "")]
+        if not group:
+            print(f"FAIL-CLOSED: Required test group matching '{prefix}' did not run.")
+            return 1
+        group_skipped = sum(1 for tc in group if tc.find("skipped") is not None)
+        group_failed = sum(
+            1
+            for tc in group
+            if tc.find("failure") is not None or tc.find("error") is not None
+        )
+        if group_skipped or group_failed:
+            print(
+                f"FAIL-CLOSED: Required test group '{prefix}' must have 0 failures and 0 skips "
+                f"(failures={group_failed}, skips={group_skipped})."
+            )
             return 1
 
     passed = total - failed
