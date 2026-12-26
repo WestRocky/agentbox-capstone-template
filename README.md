@@ -117,6 +117,19 @@ All metrics shown on the Dossier should link directly to a **passing** run URL *
 
 ---
 
+### Verify Keyless OIDC / Sigstore Cosign Provenance
+Every run of `.github/workflows/eval-verify.yml` executes independent per-room matrix jobs (`room-01`, `room-03`, `room-05`, `room-09`, `capstone`), enforces the fail-closed merge gate, and signs `provenance_manifest.json` (binding commit SHA, JUnit XML digests, and `eval_summary.json`) via keyless GitHub OIDC + Sigstore Cosign. After downloading the `cosign-oidc-provenance` workflow artifact, verify it locally in one command (no repository secrets required):
+
+```bash
+cosign verify-blob \
+  --bundle provenance_manifest.sigstore.json \
+  --certificate-identity-regexp "^https://github\.com/WestRocky/agentbox-capstone-template/" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  provenance_manifest.json
+```
+
+---
+
 ## 5. The Scorecard (Telemetry)
 
 > Replace the `[e.g., ...]` placeholders with results from your own evaluation runs. Keep a dated record of each run in `evals/logs/`. Prefer the CI artifact from **Verified Proof of Work** over hand-typed numbers.
