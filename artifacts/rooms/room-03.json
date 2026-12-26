@@ -1,0 +1,19 @@
+{
+  "room_id": "ROOM-03",
+  "title": "External Approval Gates (n8n)",
+  "generated_at_utc": "2026-12-26T05:25:56Z",
+  "commit_sha": "ed1305643405719fb4ecc74c0ff803fc349480a6",
+  "implementation": [
+    "src/approval_gate.py",
+    "workflows/fail_closed_approval_gate.n8n.json",
+    "tests/test_fail_closed_approval.py"
+  ],
+  "pytest": {
+    "command": "pytest -q --tb=short tests/test_fail_closed_approval.py",
+    "exit_code": 0,
+    "stdout": ".......                                                                  [100%]\n7 passed in 0.01s\n",
+    "stderr": "",
+    "passed": true
+  },
+  "notes": "Timeout, rejection, disconnect, missing reply, hash mismatch, and malformed decisions resolve to BLOCKED."
+}
