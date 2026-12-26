@@ -8,11 +8,13 @@ on:
 
 permissions:
   contents: read
+  id-token: write
+  attestations: write
 
 jobs:
   eval:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,17 +28,21 @@ jobs:
         run: pip install pytest
 
       - name: Run deterministic eval harness
-        run: pytest -v --tb=short --junitxml=eval-results.xml tests/test_eval_harness.py
+        run: pytest -v --tb=short --junitxml=eval-results.xml tests/
 
-      - name: Enforce fail-closed merge gate (>= 95% pass rate, min 25 tests)
+      - name: Enforce fail-closed merge gate (>= 95% pass rate, min 60 tests, 60 cases)
         run: >
           python scripts/enforce_eval_gate.py
           --results eval-results.xml
-          --min-tests 25
+          --min-tests 60
           --min-pass-rate 0.95
+          --cases evals/cases.json
+          --min-cases 60
+          --artifact artifacts/eval_summary.json
           --require test_schema
           --require test_injection
           --require test_fail_closed
+          --require test_idempotency
 
       - name: Upload eval artifacts
         if: always()
@@ -49,3 +55,8 @@ jobs:
             artifacts/baseline_eval_summary.json
           retention-days: 30
           if-no-files-found: warn
+
+      - name: Attest eval JSON build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: artifacts/eval_summary.json

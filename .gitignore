@@ -16,5 +16,9 @@ __pycache__/
 evals/logs/*.tmp
 eval-results.xml
 
-# Local and CI eval reports (uploaded as a workflow artifact, not committed)
-artifacts/
+# Local and CI eval reports (uploaded as a workflow artifact)
+artifacts/*
+!artifacts/rooms/
+!artifacts/rooms/**
+
+# Committed reference dossier artifacts live in artifacts/rooms/

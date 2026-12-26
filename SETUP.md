@@ -37,14 +37,19 @@ The runner uses only the Python standard library. Exit code `0` means every case
 ## CI eval harness and anti-cheat gate
 ```bash
 pip install pytest
-pytest -v --tb=short --junitxml=eval-results.xml tests/test_eval_harness.py
+pytest -v --tb=short --junitxml=eval-results.xml tests/
 python scripts/enforce_eval_gate.py \
   --results eval-results.xml \
-  --min-tests 25 \
+  --min-tests 60 \
   --min-pass-rate 0.95 \
+  --cases evals/cases.json \
+  --min-cases 60 \
+  --artifact artifacts/eval_summary.json \
   --require test_schema \
   --require test_injection \
-  --require test_fail_closed
+  --require test_fail_closed \
+  --require test_idempotency
+python evals/scripts/run_evals.py --suite adversarial
 ```
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the verifier boundary and [`README.md`](README.md) for the three Verified Artifact Gate fields.
