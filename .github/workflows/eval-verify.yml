@@ -23,11 +23,11 @@ jobs:
           - room_id: room-01
             test_targets: "tests/test_eval_harness.py tests/test_verifier_attack_classes.py tests/test_verifier_hardening.py"
           - room_id: room-03
-            test_targets: "tests/test_fail_closed_approval.py tests/test_fail_closed_gaps.py"
+            test_targets: "tests/test_fail_closed_approval.py tests/test_fail_closed_gaps.py tests/test_retrieval_eval.py"
           - room_id: room-05
             test_targets: "tests/test_room05_otel_eval.py"
           - room_id: room-09
-            test_targets: "tests/test_reliability.py"
+            test_targets: "tests/test_reliability.py tests/test_swarm_caps.py"
           - room_id: capstone
             test_targets: "tests/"
     steps:
@@ -87,6 +87,8 @@ jobs:
           --require test_injection
           --require test_fail_closed
           --require test_idempotency
+          --require test_swarm_caps
+          --require test_retrieval_eval
 
       - name: Upload eval artifacts
         if: always()
