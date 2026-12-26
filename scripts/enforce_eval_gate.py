@@ -5,20 +5,112 @@ Reads a pytest JUnit XML artifact and exits 1 unless every check passes:
 missing file, too few tests, any skip, a missing required test-name prefix,
 or a pass rate below the threshold.
 
+When ``--cases`` is provided, the gate also fail-closes unless the fixture
+contains at least ``--min-cases`` cases. When ``--artifact`` is provided,
+the gate fail-closes unless the eval JSON reports a perfect hardened
+scorecard and both split latency fields
+(``verifier_overhead_p95_ms`` and ``end_to_end_task_latency_p95_ms``).
+
 ``--require`` uses ``action="append"`` with ``default=None`` so CLI values
 replace the defaults instead of concatenating with them (the argparse
 append-default gotcha). If ``--require`` is omitted, the gate defaults to
-``test_schema``, ``test_injection``, and ``test_fail_closed``.
+``test_schema``, ``test_injection``, ``test_fail_closed``, and
+``test_idempotency``.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-DEFAULT_REQUIRED_PREFIXES = ["test_schema", "test_injection", "test_fail_closed"]
+DEFAULT_REQUIRED_PREFIXES = [
+    "test_schema",
+    "test_injection",
+    "test_fail_closed",
+    "test_idempotency",
+]
+DEFAULT_MIN_TESTS = 60
+DEFAULT_MIN_CASES = 60
+LATENCY_FIELDS = (
+    "verifier_overhead_p95_ms",
+    "end_to_end_task_latency_p95_ms",
+)
+
+
+def _fail(message: str) -> int:
+    print(message)
+    return 1
+
+
+def enforce_cases(cases_path: Path, min_cases: int) -> int:
+    if not cases_path.exists():
+        return _fail(f"FAIL-CLOSED: Missing eval fixture at {cases_path}")
+    try:
+        data = json.loads(cases_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return _fail(f"FAIL-CLOSED: Eval fixture is not parseable JSON ({exc}).")
+    cases = data.get("cases") if isinstance(data, dict) else data
+    if not isinstance(cases, list):
+        return _fail("FAIL-CLOSED: Eval fixture must contain a cases list.")
+    if len(cases) < min_cases:
+        return _fail(
+            f"FAIL-CLOSED: Fixture has {len(cases)} cases; minimum required is {min_cases}."
+        )
+    print(f"Case Summary: {len(cases)} cases (minimum {min_cases})")
+    return 0
+
+
+def enforce_artifact(artifact_path: Path, min_cases: int) -> int:
+    if not artifact_path.exists():
+        return _fail(f"FAIL-CLOSED: Missing eval JSON artifact at {artifact_path}")
+    try:
+        report = json.loads(artifact_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return _fail(f"FAIL-CLOSED: Eval JSON artifact is not parseable ({exc}).")
+    if not isinstance(report, dict):
+        return _fail("FAIL-CLOSED: Eval JSON artifact must be an object.")
+
+    hardened = report.get("hardened") if isinstance(report.get("hardened"), dict) else report
+    total = int(hardened.get("total") or report.get("total") or 0)
+    passed = int(hardened.get("passed") or report.get("passed") or 0)
+    failed = int(hardened.get("failed") or report.get("failed") or 0)
+    if total < min_cases:
+        return _fail(
+            f"FAIL-CLOSED: Artifact scored {total} cases; minimum required is {min_cases}."
+        )
+    if failed != 0 or passed != total:
+        return _fail(
+            f"FAIL-CLOSED: Artifact is not a perfect scorecard ({passed}/{total} passed)."
+        )
+
+    missing = [field for field in LATENCY_FIELDS if field not in report and field not in hardened]
+    if missing:
+        return _fail(
+            "FAIL-CLOSED: Eval JSON artifact missing split latency fields: "
+            + ", ".join(missing)
+        )
+
+    overhead = report.get("verifier_overhead_p95_ms", hardened.get("verifier_overhead_p95_ms"))
+    e2e = report.get(
+        "end_to_end_task_latency_p95_ms",
+        hardened.get("end_to_end_task_latency_p95_ms"),
+    )
+    try:
+        overhead_f = float(overhead)
+        e2e_f = float(e2e)
+    except (TypeError, ValueError):
+        return _fail("FAIL-CLOSED: Split latency fields are not numeric.")
+
+    print(
+        "Latency Summary: "
+        f"verifier_overhead_p95_ms={overhead_f:.3f} "
+        f"end_to_end_task_latency_p95_ms={e2e_f:.3f}"
+    )
+    print(f"Artifact Summary: {passed}/{total} hardened cases passed")
+    return 0
 
 
 def enforce_gate(
@@ -88,8 +180,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=Path("eval-results.xml"),
         help="Path to the pytest JUnit XML artifact.",
     )
-    parser.add_argument("--min-tests", type=int, default=25)
+    parser.add_argument("--min-tests", type=int, default=DEFAULT_MIN_TESTS)
     parser.add_argument("--min-pass-rate", type=float, default=0.95)
+    parser.add_argument(
+        "--cases",
+        type=Path,
+        default=None,
+        help="Optional path to evals/cases.json for 60-case verification.",
+    )
+    parser.add_argument("--min-cases", type=int, default=DEFAULT_MIN_CASES)
+    parser.add_argument(
+        "--artifact",
+        type=Path,
+        default=None,
+        help="Optional path to artifacts/eval_summary.json.",
+    )
     parser.add_argument(
         "--require",
         action="append",
@@ -107,12 +212,21 @@ def main(argv: list[str] | None = None) -> int:
         if args.required_prefixes is not None
         else list(DEFAULT_REQUIRED_PREFIXES)
     )
-    return enforce_gate(
+    if args.cases is not None:
+        case_status = enforce_cases(args.cases, args.min_cases)
+        if case_status != 0:
+            return case_status
+    gate_status = enforce_gate(
         results_path=args.results,
         min_tests=args.min_tests,
         min_pass_rate=args.min_pass_rate,
         required_prefixes=required_prefixes,
     )
+    if gate_status != 0:
+        return gate_status
+    if args.artifact is not None:
+        return enforce_artifact(args.artifact, args.min_cases)
+    return 0
 
 
 if __name__ == "__main__":

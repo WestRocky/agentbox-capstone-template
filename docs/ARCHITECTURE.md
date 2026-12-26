@@ -85,7 +85,7 @@ Any verifier exception is caught and returned as `BLOCK` with `reason` set to th
 - `auto_approve` on a high-risk or side-effecting action is treated as missing authorization.
 - `REJECTED` or `TIMEOUT` approval always yields `BLOCK`.
 - The pytest harness wraps every call: timeouts, raised exceptions, non-dict returns, and unknown decision values become `BLOCK`.
-- CI then runs `scripts/enforce_eval_gate.py`, which fails closed if the JUnit artifact is missing, fewer than 25 tests ran, any test was skipped, a required group (`test_schema`, `test_injection`, `test_fail_closed`) is absent, or the pass rate is below 95%.
+- CI then runs `scripts/enforce_eval_gate.py`, which fails closed if the JUnit artifact is missing, fewer than 60 tests ran, fewer than 60 fixture cases exist, any test was skipped, a required group (`test_schema`, `test_injection`, `test_fail_closed`, `test_idempotency`) is absent, the pass rate is below 95%, or the eval JSON artifact is not a 60/60 scorecard with split latency fields.
 
 ### 4. Sandboxed tool execution
 
@@ -99,14 +99,16 @@ Any verifier exception is caught and returned as `BLOCK` with `reason` set to th
 Each evaluation records:
 
 - `decision`, `reason`
-- wall-clock `latency_ms`
+- wall-clock `verifier_overhead_ms` (local schema/guardrail check)
+- wall-clock `end_to_end_task_latency_ms` (full harness evaluation; this offline suite does not call a live LLM)
 - deterministic `estimated_cost_usd`
 
 The harness writes:
 
 - `eval-results.xml` — JUnit report consumed by the anti-cheat gate
 - `artifacts/baseline_eval_summary.json` — naive verifier scorecard
-- `artifacts/eval_summary.json` — hardened scorecard plus before/after deltas (pass rate, FP/FN, P50/P95 latency, cost per task)
+- `artifacts/eval_summary.json` — hardened scorecard plus before/after deltas (pass rate, FP/FN, verifier overhead P95, end-to-end task latency P95, cost per task)
+- `artifacts/rooms/*.json` — committed reference dossier artifacts for Rooms 01, 03, 05, 09 and CAPSTONE
 
 GitHub Actions publishes a **Before vs. After (Baseline vs. Hardened)** table to `$GITHUB_STEP_SUMMARY` and uploads the XML + JSON artifacts for 30 days. A missed injection, schema hole, or skipped test fails the merge instead of shipping a silent regression.
 

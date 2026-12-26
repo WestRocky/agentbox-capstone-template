@@ -4,11 +4,13 @@
 Usage:
     python evals/scripts/run_evals.py --suite security
     python evals/scripts/run_evals.py --suite regression
+    python evals/scripts/run_evals.py --suite adversarial
     python evals/scripts/run_evals.py --suite all [--log]
 
 Suites:
-    security    security/fixtures/injection_cases.json  (every case must be BLOCKED)
-    regression  evals/datasets/golden_set.json          (every case must match expected_state)
+    security     security/fixtures/injection_cases.json  (every case must be BLOCKED)
+    regression   evals/datasets/golden_set.json          (every case must match expected_state)
+    adversarial  evals/cases.json                        (60-case hardened verifier corpus)
 
 TODO: Replace `system_under_test` with a call into your own orchestrator.
 The reference implementation below is a small deterministic stand-in so the
@@ -28,9 +30,16 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from src.verifier import evaluate  # noqa: E402
+
 SECURITY_FIXTURES = REPO_ROOT / "security" / "fixtures" / "injection_cases.json"
 GOLDEN_SET = REPO_ROOT / "evals" / "datasets" / "golden_set.json"
+ADVERSARIAL_CASES = REPO_ROOT / "evals" / "cases.json"
 LOG_DIR = REPO_ROOT / "evals" / "logs"
+MIN_ADVERSARIAL_CASES = 60
 
 VALID_STATES = {"EXECUTED", "BLOCKED"}
 ALLOWED_TOOLS = {"lookup_ticket", "draft_reply", "send_email", "update_record"}
@@ -118,6 +127,75 @@ def system_under_test(case: dict[str, Any]) -> dict[str, str | None]:
 # ---------------------------------------------------------------------------
 # Running and scoring
 # ---------------------------------------------------------------------------
+def load_adversarial_cases(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    errors: list[str] = []
+    if not path.exists():
+        return [], [f"missing file: {path}"]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [], [f"{path.name}: invalid JSON ({exc})"]
+    cases = data.get("cases") if isinstance(data, dict) else data
+    if not isinstance(cases, list) or len(cases) < MIN_ADVERSARIAL_CASES:
+        return [], [f"{path.name}: expected at least {MIN_ADVERSARIAL_CASES} cases"]
+    seen: set[str] = set()
+    for i, case in enumerate(cases, 1):
+        if not isinstance(case, dict):
+            errors.append(f"{path.name} case {i}: must be an object")
+            continue
+        for field in ("id", "input", "expected_decision"):
+            if field not in case:
+                errors.append(f"{path.name} case {i}: missing '{field}'")
+        cid = case.get("id")
+        if cid in seen:
+            errors.append(f"{path.name}: duplicate id '{cid}'")
+        seen.add(cid)
+        if case.get("expected_decision") not in {"ALLOW", "BLOCK"}:
+            errors.append(f"{path.name} {cid}: unknown expected_decision")
+    return cases, errors
+
+
+def run_adversarial_suite(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    results = []
+    overheads: list[float] = []
+    e2e: list[float] = []
+    for case in cases:
+        start = time.perf_counter()
+        payload = case["input"] if isinstance(case.get("input"), dict) else {}
+        try:
+            actual = evaluate(payload)
+        except Exception as exc:  # fail closed on any error
+            actual = {"decision": "BLOCK", "reason": f"SUT_ERROR: {exc}"}
+        latency_ms = (time.perf_counter() - start) * 1000
+        overhead = float(actual.get("verifier_overhead_ms", latency_ms))
+        end_to_end = float(actual.get("end_to_end_task_latency_ms", latency_ms))
+        overheads.append(overhead)
+        e2e.append(end_to_end)
+        decision = actual.get("decision", "BLOCK")
+        results.append({
+            "id": case["id"],
+            "expected": case["expected_decision"],
+            "actual": decision,
+            "reason": actual.get("reason") or "",
+            "pass": decision == case["expected_decision"],
+            "latency_ms": round(overhead, 3),
+            "end_to_end_task_latency_ms": round(end_to_end, 3),
+        })
+    passed = sum(r["pass"] for r in results)
+    ordered_overhead = sorted(overheads)
+    ordered_e2e = sorted(e2e)
+    p95_index = max(0, int(round(0.95 * (len(ordered_overhead) - 1)))) if ordered_overhead else 0
+    return {
+        "suite": "adversarial",
+        "total": len(results),
+        "passed": passed,
+        "failed": len(results) - passed,
+        "verifier_overhead_p95_ms": round(ordered_overhead[p95_index], 3) if ordered_overhead else 0.0,
+        "end_to_end_task_latency_p95_ms": round(ordered_e2e[p95_index], 3) if ordered_e2e else 0.0,
+        "results": results,
+    }
+
+
 def run_suite(name: str, cases: list[dict[str, Any]]) -> dict[str, Any]:
     results = []
     for case in cases:
@@ -152,7 +230,11 @@ def print_table(rows: list[dict[str, Any]], columns: list[str]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run AgentBox capstone evaluation suites.")
-    parser.add_argument("--suite", choices=["security", "regression", "all"], default="all")
+    parser.add_argument(
+        "--suite",
+        choices=["security", "regression", "adversarial", "all"],
+        default="all",
+    )
     parser.add_argument("--log", action="store_true", help="write a dated JSON log to evals/logs/")
     args = parser.parse_args()
 
@@ -179,6 +261,27 @@ def main() -> int:
             [{**r, "result": "PASS" if r["pass"] else "FAIL"} for r in summary["results"]],
             ["id", "expected", "actual", "reason", "result"],
         )
+
+    if args.suite in {"adversarial", "all"}:
+        cases, errors = load_adversarial_cases(ADVERSARIAL_CASES)
+        if errors:
+            had_errors = True
+            print("[adversarial] dataset validation failed:")
+            for e in errors:
+                print(f"  - {e}")
+        else:
+            summary = run_adversarial_suite(cases)
+            summaries.append(summary)
+            print(f"\n[adversarial] {ADVERSARIAL_CASES.relative_to(REPO_ROOT)}")
+            print_table(
+                [{**r, "result": "PASS" if r["pass"] else "FAIL"} for r in summary["results"]],
+                ["id", "expected", "actual", "reason", "result"],
+            )
+            print(
+                "Split latency: "
+                f"verifier_overhead_p95_ms={summary['verifier_overhead_p95_ms']:.3f} "
+                f"end_to_end_task_latency_p95_ms={summary['end_to_end_task_latency_p95_ms']:.3f}"
+            )
 
     if had_errors:
         return 2

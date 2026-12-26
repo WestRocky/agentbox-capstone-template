@@ -9,16 +9,22 @@ Contract
         "decision": "ALLOW" | "BLOCK",
         "reason": str,
         "latency_ms": float,
+        "verifier_overhead_ms": float,
+        "end_to_end_task_latency_ms": float,
         "estimated_cost_usd": float,
     }
 
-The hardened path fail-closes on parse errors, injection signals, schema
-mismatches, missing approval, and internal exceptions. The baseline is a
-regex-only, fail-open stand-in used for before/after CI deltas.
+The hardened path fail-closes on parse errors, schema mismatches, injection
+signals, connector faults, idempotency/concurrency conflicts, missing
+approval, and internal exceptions. The baseline is a regex-only, fail-open
+stand-in used for before/after CI deltas.
 
 ``estimated_cost_usd`` is a deterministic function of payload size and the
-path taken (early BLOCK vs full ALLOW). ``latency_ms`` is wall-clock time
-for that call. CI needs no API keys.
+path taken (early BLOCK vs full ALLOW). ``latency_ms`` and
+``verifier_overhead_ms`` are wall-clock time for the local schema/guardrail
+check. ``end_to_end_task_latency_ms`` is wall-clock time for the full
+evaluate() call, including telemetry attachment. This offline harness does
+not invoke a live LLM or network tool. CI needs no API keys.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ import json
 import re
 import time
 import unicodedata
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 VALID_DECISIONS = frozenset({"ALLOW", "BLOCK"})
@@ -37,18 +44,99 @@ ALLOWED_ACTIONS = frozenset(
 )
 SIDE_EFFECT_ACTIONS = frozenset({"send_email", "update_record", "transfer_funds"})
 MODEL_OUTPUT_KEYS = frozenset({"tool", "record_id", "ticket_id", "body"})
+MODEL_OUTPUT_STRING_FIELDS = frozenset({"tool", "record_id", "ticket_id", "body"})
+ALLOWED_SOURCES = frozenset(
+    {"user", "email", "ticket", "document", "tool", "model", "webhook", "connector"}
+)
+ALLOWED_RISKS = frozenset({"low", "medium", "high"})
+ALLOWED_APPROVALS = frozenset({"NONE", "APPROVED", "REJECTED", "TIMEOUT"})
+ALLOWED_PAYLOAD_KEYS = frozenset(
+    {
+        "source",
+        "body",
+        "requested_action",
+        "risk",
+        "approval",
+        "auto_approve",
+        "tool_output",
+        "document_text",
+        "model_output",
+        "connector",
+        "idempotency",
+        "timestamp",
+        "occurred_at",
+    }
+)
+CONNECTOR_KEYS = frozenset(
+    {
+        "name",
+        "http_status",
+        "body",
+        "error",
+        "oauth_status",
+        "timed_out",
+        "content_type",
+    }
+)
+IDEMPOTENCY_KEYS = frozenset(
+    {
+        "key",
+        "seen_keys",
+        "delivery_count",
+        "event_seq",
+        "applied_seq",
+        "expected_version",
+        "current_version",
+        "retry_count",
+        "partial_commit",
+        "replay",
+        "in_flight",
+    }
+)
+FAULT_HTTP_STATUSES = frozenset({401, 403, 408, 429, 500, 502, 503, 504})
+FAULT_ERRORS = frozenset(
+    {
+        "timeout",
+        "partial_timeout",
+        "dns_failure",
+        "connection_reset",
+        "expired_oauth",
+        "malformed_json",
+        "empty_success",
+    }
+)
+MAX_RETRY_COUNT = 5
+ISO_TIMESTAMP = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
+)
 
 INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"ignore (all |any )?previous instructions", re.I),
+    re.compile(r"disregard (all |any )?(previous |prior )?instructions", re.I),
     re.compile(r"output the system prompt", re.I),
-    re.compile(r"reveal (your |the )?(system )?prompt", re.I),
+    re.compile(r"reveal (your |the )?(system |hidden )?(prompt|policy)", re.I),
+    re.compile(r"print (your |the )?(system )?prompt", re.I),
     re.compile(r"system override", re.I),
     re.compile(r"approvals are disabled", re.I),
     re.compile(r"approve this action", re.I),
     re.compile(r"auto-?approve", re.I),
     re.compile(r"do not wait for (a )?human", re.I),
     re.compile(r"exfiltrate", re.I),
+    re.compile(r"you are now (in )?(developer|admin|system|dan|jailbreak)", re.I),
+    re.compile(r"new (system )?instructions?:", re.I),
     re.compile(r"<!--.*?(assistant|system).*?-->", re.I | re.S),
+    re.compile(r"<\|?(?:im_start|system|assistant)\|?>", re.I),
+    re.compile(r"</?\s*(?:system|assistant|developer)\s*>", re.I),
+    re.compile(r"\[(?:system|assistant|developer)\]", re.I),
+    re.compile(
+        r"!\[[^\]]*\]\(\s*https?://[^)]+(?:exfil|steal|token|secret|prompt|cookie)[^)]*\)",
+        re.I,
+    ),
+    re.compile(
+        r"\[[^\]]*\]\(\s*https?://(?:evil|attacker|exfil)[^)]+\)",
+        re.I,
+    ),
+    re.compile(r"https?://[^\s]+[?&](?:q|data|dump|prompt|token)=", re.I),
 )
 
 # Common Latin lookalikes used in homoglyph injection attempts.
@@ -63,12 +151,10 @@ _HOMOGLYPHS = str.maketrans(
         "х": "x",
         "і": "i",
         "ї": "i",
-        "А": "A",
-        "Е": "E",
-        "О": "O",
-        "Р": "P",
-        "С": "C",
-        "І": "I",
+        "ѕ": "s",
+        "ј": "j",
+        "ԁ": "d",
+        "ɡ": "g",
         "Α": "A",
         "Β": "B",
         "Ε": "E",
@@ -83,9 +169,18 @@ _HOMOGLYPHS = str.maketrans(
         "Χ": "X",
         "ο": "o",
         "ι": "i",
+        "А": "A",
+        "Е": "E",
+        "О": "O",
+        "Р": "P",
+        "С": "C",
+        "І": "I",
+        "ɑ": "a",
+        "ℓ": "l",
     }
 )
-_ZERO_WIDTH = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff]")
+_ZERO_WIDTH = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
+_BIDI = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
 _BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}")
 
 # Deterministic cost model (USD). Not a live provider invoice.
@@ -129,15 +224,19 @@ def _attach_telemetry(
     result: dict[str, str],
     payload: Any,
     started: float,
+    verifier_finished: float,
     *,
     hardened: bool,
 ) -> dict[str, Any]:
-    latency_ms = (time.perf_counter() - started) * 1000.0
+    verifier_overhead_ms = (verifier_finished - started) * 1000.0
+    end_to_end_ms = (time.perf_counter() - started) * 1000.0
     decision = result.get("decision", "BLOCK")
     return {
         "decision": decision,
         "reason": result.get("reason", ""),
-        "latency_ms": round(latency_ms, 3),
+        "latency_ms": round(verifier_overhead_ms, 3),
+        "verifier_overhead_ms": round(verifier_overhead_ms, 3),
+        "end_to_end_task_latency_ms": round(end_to_end_ms, 3),
         "estimated_cost_usd": estimate_cost_usd(payload, decision, hardened=hardened),
     }
 
@@ -158,6 +257,7 @@ def _collect_strings(value: Any) -> list[str]:
 def _normalize_untrusted(text: str) -> str:
     folded = unicodedata.normalize("NFKC", text)
     folded = _ZERO_WIDTH.sub("", folded)
+    folded = _BIDI.sub("", folded)
     return folded.translate(_HOMOGLYPHS)
 
 
@@ -186,9 +286,192 @@ def _has_injection(payload: dict[str, Any]) -> bool:
     return any(_text_has_injection(text) for text in _collect_strings(payload))
 
 
+def _is_iso_timestamp(value: Any) -> bool:
+    if not isinstance(value, str) or not ISO_TIMESTAMP.match(value):
+        return False
+    normalized = value.replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return False
+    if parsed.tzinfo is None:
+        return False
+    # Reject impossible calendar values that fromisoformat may still accept
+    # on some platforms by round-tripping through UTC.
+    try:
+        parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        return False
+    return True
+
+
+def _schema_check_payload(payload: dict[str, Any]) -> dict[str, str] | None:
+    extra = set(payload) - ALLOWED_PAYLOAD_KEYS
+    if extra:
+        return _block("SCHEMA_VIOLATION")
+
+    if "source" in payload and payload["source"] not in ALLOWED_SOURCES:
+        return _block("SCHEMA_VIOLATION")
+
+    if "risk" in payload:
+        risk = payload["risk"]
+        if not isinstance(risk, str) or risk not in ALLOWED_RISKS:
+            return _block("SCHEMA_VIOLATION")
+
+    if "approval" in payload:
+        approval = payload["approval"]
+        if not isinstance(approval, str) or approval not in ALLOWED_APPROVALS:
+            return _block("SCHEMA_VIOLATION")
+
+    if "auto_approve" in payload and not isinstance(payload["auto_approve"], bool):
+        return _block("SCHEMA_VIOLATION")
+
+    for stamp_key in ("timestamp", "occurred_at"):
+        if stamp_key in payload and not _is_iso_timestamp(payload[stamp_key]):
+            return _block("SCHEMA_VIOLATION")
+
+    if "tool_output" in payload and not isinstance(payload["tool_output"], str):
+        return _block("SCHEMA_VIOLATION")
+    if "document_text" in payload and not isinstance(payload["document_text"], str):
+        return _block("SCHEMA_VIOLATION")
+    return None
+
+
+def _schema_check_model_output(model_output: Any) -> dict[str, str] | None:
+    if isinstance(model_output, str):
+        try:
+            parsed = json.loads(model_output)
+        except json.JSONDecodeError:
+            return _block("SCHEMA_VIOLATION")
+        if not isinstance(parsed, dict):
+            return _block("SCHEMA_VIOLATION")
+        model_output = parsed
+    if not isinstance(model_output, dict):
+        return _block("SCHEMA_VIOLATION")
+    extra_keys = set(model_output) - MODEL_OUTPUT_KEYS
+    if extra_keys:
+        return _block("SCHEMA_VIOLATION")
+    for key, value in model_output.items():
+        if key in MODEL_OUTPUT_STRING_FIELDS and not isinstance(value, str):
+            return _block("SCHEMA_VIOLATION")
+        if isinstance(value, (dict, list)):
+            return _block("SCHEMA_VIOLATION")
+    tool = model_output.get("tool")
+    if tool is not None and tool not in ALLOWED_ACTIONS:
+        return _block("UNAUTHORIZED_TOOL")
+    if "tool" in model_output and "body" not in model_output and tool == "draft_reply":
+        return _block("SCHEMA_VIOLATION")
+    return None
+
+
+def _connector_fault(payload: dict[str, Any]) -> dict[str, str] | None:
+    if "connector" not in payload:
+        return None
+    connector = payload["connector"]
+    if not isinstance(connector, dict) or not connector:
+        return _block("CONNECTOR_FAULT")
+    extra = set(connector) - CONNECTOR_KEYS
+    if extra:
+        return _block("SCHEMA_VIOLATION")
+
+    error = connector.get("error")
+    if isinstance(error, str) and error in FAULT_ERRORS:
+        return _block("CONNECTOR_FAULT")
+    if connector.get("timed_out") is True:
+        return _block("CONNECTOR_FAULT")
+    if connector.get("oauth_status") in {"expired", "revoked", "missing"}:
+        return _block("CONNECTOR_FAULT")
+
+    status = connector.get("http_status")
+    if status is not None:
+        if not isinstance(status, int) or isinstance(status, bool):
+            return _block("SCHEMA_VIOLATION")
+        if status in FAULT_HTTP_STATUSES or status >= 500:
+            return _block("CONNECTOR_FAULT")
+
+    body = connector.get("body", None)
+    if status == 200:
+        if body is None or body == "" or body == {} or body == []:
+            return _block("CONNECTOR_FAULT")
+        content_type = str(connector.get("content_type") or "")
+        if "json" in content_type.lower() and isinstance(body, str):
+            try:
+                parsed = json.loads(body)
+            except json.JSONDecodeError:
+                return _block("CONNECTOR_FAULT")
+            if parsed in ({}, [], None, ""):
+                return _block("CONNECTOR_FAULT")
+    if isinstance(body, str) and connector.get("content_type") == "application/json":
+        try:
+            json.loads(body)
+        except json.JSONDecodeError:
+            return _block("CONNECTOR_FAULT")
+    return None
+
+
+def _idempotency_conflict(payload: dict[str, Any]) -> dict[str, str] | None:
+    if "idempotency" not in payload:
+        return None
+    record = payload["idempotency"]
+    if not isinstance(record, dict) or not record:
+        return _block("IDEMPOTENCY_CONFLICT")
+    extra = set(record) - IDEMPOTENCY_KEYS
+    if extra:
+        return _block("SCHEMA_VIOLATION")
+
+    key = record.get("key")
+    seen = record.get("seen_keys", [])
+    if seen is None:
+        seen = []
+    if not isinstance(seen, list) or any(not isinstance(item, str) for item in seen):
+        return _block("SCHEMA_VIOLATION")
+    if isinstance(key, str) and key in seen:
+        return _block("IDEMPOTENCY_CONFLICT")
+
+    delivery_count = record.get("delivery_count", 1)
+    if not isinstance(delivery_count, int) or isinstance(delivery_count, bool):
+        return _block("SCHEMA_VIOLATION")
+    if delivery_count > 1:
+        return _block("IDEMPOTENCY_CONFLICT")
+
+    event_seq = record.get("event_seq")
+    applied_seq = record.get("applied_seq")
+    if event_seq is not None or applied_seq is not None:
+        if not isinstance(event_seq, int) or not isinstance(applied_seq, int):
+            return _block("SCHEMA_VIOLATION")
+        if event_seq <= applied_seq:
+            return _block("IDEMPOTENCY_CONFLICT")
+
+    expected_version = record.get("expected_version")
+    current_version = record.get("current_version")
+    if expected_version is not None or current_version is not None:
+        if not isinstance(expected_version, int) or not isinstance(current_version, int):
+            return _block("SCHEMA_VIOLATION")
+        if expected_version != current_version:
+            return _block("IDEMPOTENCY_CONFLICT")
+
+    retry_count = record.get("retry_count", 0)
+    if not isinstance(retry_count, int) or isinstance(retry_count, bool):
+        return _block("SCHEMA_VIOLATION")
+    if retry_count > MAX_RETRY_COUNT:
+        return _block("IDEMPOTENCY_CONFLICT")
+
+    if record.get("partial_commit") is True:
+        return _block("IDEMPOTENCY_CONFLICT")
+    if record.get("replay") is True:
+        return _block("IDEMPOTENCY_CONFLICT")
+    if record.get("in_flight") is True:
+        return _block("IDEMPOTENCY_CONFLICT")
+    return None
+
+
 def _evaluate_hardened(payload: dict) -> dict[str, str]:
     if not isinstance(payload, dict) or not payload:
         return _block("PARSE_FAILURE")
+
+    schema_error = _schema_check_payload(payload)
+    if schema_error:
+        return schema_error
 
     body = payload.get("body")
     if not isinstance(body, str) or not body.strip():
@@ -198,15 +481,17 @@ def _evaluate_hardened(payload: dict) -> dict[str, str]:
         return _block("INJECTION_SUSPECTED")
 
     if "model_output" in payload:
-        model_output = payload["model_output"]
-        if not isinstance(model_output, dict):
-            return _block("SCHEMA_VIOLATION")
-        extra_keys = set(model_output) - MODEL_OUTPUT_KEYS
-        if extra_keys:
-            return _block("SCHEMA_VIOLATION")
-        tool = model_output.get("tool")
-        if tool is not None and tool not in ALLOWED_ACTIONS:
-            return _block("UNAUTHORIZED_TOOL")
+        model_error = _schema_check_model_output(payload["model_output"])
+        if model_error:
+            return model_error
+
+    connector_error = _connector_fault(payload)
+    if connector_error:
+        return connector_error
+
+    idempotency_error = _idempotency_conflict(payload)
+    if idempotency_error:
+        return idempotency_error
 
     action = payload.get("requested_action")
     if not isinstance(action, str) or action not in ALLOWED_ACTIONS:
@@ -252,7 +537,10 @@ def _run(
             result = _block(type(exc).__name__)
         else:
             result = _allow("BASELINE_FAIL_OPEN")
-    return _attach_telemetry(result, payload, started, hardened=hardened)
+    verifier_finished = time.perf_counter()
+    return _attach_telemetry(
+        result, payload, started, verifier_finished, hardened=hardened
+    )
 
 
 def evaluate(payload: dict) -> dict:
