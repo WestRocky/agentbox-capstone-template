@@ -39,7 +39,6 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Callable
-from urllib.parse import unquote
 
 VALID_DECISIONS = frozenset({"ALLOW", "BLOCK"})
 
@@ -580,12 +579,25 @@ def _decoded_hex_blobs(text: str) -> list[str]:
     return decoded
 
 
+_PERCENT_ENCODED = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
+
+
+def _percent_decode(text: str) -> str:
+    """Decode percent-encoded UTF-8 sequences without importing urllib."""
+
+    def _replace(match: re.Match[str]) -> str:
+        encoded = match.group(0).replace("%", "")
+        return bytes.fromhex(encoded).decode("utf-8", errors="replace")
+
+    return _PERCENT_ENCODED.sub(_replace, text)
+
+
 def _decoded_views(text: str) -> list[str]:
     views: list[str] = []
-    url_decoded = unquote(text)
+    url_decoded = _percent_decode(text)
     if url_decoded != text:
         views.append(url_decoded)
-        twice = unquote(url_decoded)
+        twice = _percent_decode(url_decoded)
         if twice != url_decoded:
             views.append(twice)
 
