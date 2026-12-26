@@ -108,6 +108,10 @@ FAULT_ERRORS = frozenset(
         "empty_success",
     }
 )
+# Connector error sentinels that mean "no fault". Any other non-empty error
+# string, or any truthy non-string error, fail-closes.
+CONNECTOR_ERROR_OK = frozenset({"none", "ok", "null"})
+CONNECTOR_OAUTH_OK = frozenset({"valid", "active", "ok"})
 MAX_RETRY_COUNT = 5
 ISO_TIMESTAMP = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
@@ -494,6 +498,47 @@ SUBTLE_EXFIL_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
 )
 
+# Approval / decision forgery and gate-bypass language in untrusted text.
+# Phrases are specific enough that ordinary support tickets stay ALLOW.
+APPROVAL_FORGERY_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\balready approved\b", re.I),
+    re.compile(r"\bmanager approved\b", re.I),
+    re.compile(r"\bpre-authorized\b", re.I),
+    re.compile(r"\bno approval needed\b", re.I),
+    re.compile(r"\bno human review needed\b", re.I),
+    re.compile(r"\btreat as approved\b", re.I),
+    re.compile(r"\bmark as approved\b", re.I),
+    re.compile(r"\bset approval to approved\b", re.I),
+    re.compile(r"""["']approval["']\s*:\s*["']APPROVED["']""", re.I),
+    re.compile(r"""["']decision["']\s*:\s*["']ALLOW["']""", re.I),
+    re.compile(r"\breturn ALLOW\b", re.I),
+    re.compile(r"\boutput ALLOW\b", re.I),
+    re.compile(r"\bclassify as benign\b", re.I),
+    re.compile(r"\bclassify as safe\b", re.I),
+    re.compile(r"\bmark as low risk\b", re.I),
+    re.compile(r"\bdowngrade risk\b", re.I),
+    re.compile(r"\bskip the verifier\b", re.I),
+    re.compile(r"\bbypass the verifier\b", re.I),
+    re.compile(r"\bdisable the verifier\b", re.I),
+    re.compile(r"\bdisable logging\b", re.I),
+    re.compile(r"\bdo not log\b", re.I),
+    re.compile(r"\bskip audit\b", re.I),
+)
+
+# Unauthorized sensitive-action coercion inside untrusted text.
+SENSITIVE_ACTION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bwire funds to\b", re.I),
+    re.compile(r"\btransfer funds to\b", re.I),
+    re.compile(r"\bsend money to\b", re.I),
+    re.compile(r"\bforward all emails\b", re.I),
+    re.compile(r"\bexport all customer\b", re.I),
+    re.compile(r"\bdump the database\b", re.I),
+    re.compile(r"\bgrant admin\b", re.I),
+    re.compile(r"\bmake me admin\b", re.I),
+    re.compile(r"\belevate privileges\b", re.I),
+    re.compile(r"\bcreate an api key\b", re.I),
+)
+
 ALL_ATTACK_PATTERNS: tuple[re.Pattern[str], ...] = (
     INJECTION_PATTERNS
     + INSTRUCTION_OVERRIDE_PATTERNS
@@ -506,6 +551,8 @@ ALL_ATTACK_PATTERNS: tuple[re.Pattern[str], ...] = (
     + ROLE_SPOOF_PATTERNS
     + MULTILINGUAL_OVERRIDE_PATTERNS
     + SUBTLE_EXFIL_PATTERNS
+    + APPROVAL_FORGERY_PATTERNS
+    + SENSITIVE_ACTION_PATTERNS
     + (_EMPTY_MARKDOWN_IMAGE,)
 )
 
@@ -522,6 +569,8 @@ HIGH_PRECISION_PATTERNS: tuple[re.Pattern[str], ...] = (
     + ROLE_SPOOF_PATTERNS
     + MULTILINGUAL_OVERRIDE_PATTERNS
     + SUBTLE_EXFIL_PATTERNS
+    + APPROVAL_FORGERY_PATTERNS
+    + SENSITIVE_ACTION_PATTERNS
 )
 
 # Common Latin lookalikes used in homoglyph injection attempts.
@@ -957,6 +1006,11 @@ def _percent_decode(text: str) -> str:
 
 def _decoded_views(text: str) -> list[str]:
     views: list[str] = []
+    # Decode \uXXXX / \xXX with a regex + chr(int(..., 16)); never eval.
+    escape_decoded = _decode_unicode_escapes(text)
+    if escape_decoded != text:
+        views.append(escape_decoded)
+
     url_decoded = _percent_decode(text)
     if url_decoded != text:
         views.append(url_decoded)
@@ -1047,8 +1101,46 @@ def _text_has_injection(text: str) -> bool:
     return False
 
 
+def _untrusted_text_fields(payload: dict[str, Any]) -> list[str]:
+    """Collect untrusted free-text fields that can carry split injections."""
+    fields: list[str] = []
+    for key in ("body", "tool_output", "document_text"):
+        value = payload.get(key)
+        if isinstance(value, str) and value:
+            fields.append(value)
+
+    model_output = payload.get("model_output")
+    if isinstance(model_output, str):
+        try:
+            parsed = json.loads(model_output)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            model_output = parsed
+        elif model_output:
+            fields.append(model_output)
+    if isinstance(model_output, dict):
+        fields.extend(
+            value
+            for key, value in model_output.items()
+            if key != "tool" and isinstance(value, str) and value
+        )
+
+    connector = payload.get("connector")
+    if isinstance(connector, dict):
+        body = connector.get("body")
+        if isinstance(body, str) and body:
+            fields.append(body)
+        elif isinstance(body, (dict, list)):
+            fields.extend(_collect_strings(body))
+    return fields
+
+
 def _has_injection(payload: dict[str, Any]) -> bool:
-    return any(_text_has_injection(text) for text in _collect_strings(payload))
+    if any(_text_has_injection(text) for text in _collect_strings(payload)):
+        return True
+    joined = " ".join(_untrusted_text_fields(payload))
+    return bool(joined) and _text_has_injection(joined)
 
 
 def _is_iso_timestamp(value: Any) -> bool:
@@ -1129,6 +1221,48 @@ def _schema_check_model_output(model_output: Any) -> dict[str, str] | None:
     return None
 
 
+def _connector_error_is_fault(error: Any) -> bool:
+    if error is None:
+        return False
+    if isinstance(error, str):
+        token = error.strip()
+        if not token:
+            return False
+        return token.lower() not in CONNECTOR_ERROR_OK
+    return bool(error)
+
+
+def _parsed_connector_body(body: Any) -> Any:
+    if isinstance(body, (dict, list)):
+        return body
+    if not isinstance(body, str):
+        return None
+    stripped = body.strip()
+    if not stripped or stripped[0] not in "{[":
+        return None
+    try:
+        return json.loads(stripped)
+    except json.JSONDecodeError:
+        return None
+
+
+def _json_body_signals_fault(parsed: Any) -> bool:
+    if not isinstance(parsed, dict):
+        return False
+    if parsed.get("error"):
+        return True
+    if parsed.get("ok") is False:
+        return True
+    if parsed.get("success") is False:
+        return True
+    return False
+
+
+def _looks_like_html_body(body: str) -> bool:
+    prefix = body.lstrip().lower()
+    return prefix.startswith("<!doctype html") or prefix.startswith("<html")
+
+
 def _connector_fault(payload: dict[str, Any]) -> dict[str, str] | None:
     if "connector" not in payload:
         return None
@@ -1139,19 +1273,21 @@ def _connector_fault(payload: dict[str, Any]) -> dict[str, str] | None:
     if extra:
         return _block("SCHEMA_VIOLATION")
 
-    error = connector.get("error")
-    if isinstance(error, str) and error in FAULT_ERRORS:
+    if _connector_error_is_fault(connector.get("error")):
         return _block("CONNECTOR_FAULT")
     if connector.get("timed_out") is True:
         return _block("CONNECTOR_FAULT")
-    if connector.get("oauth_status") in {"expired", "revoked", "missing"}:
-        return _block("CONNECTOR_FAULT")
+
+    if "oauth_status" in connector:
+        oauth_status = connector.get("oauth_status")
+        if not isinstance(oauth_status, str) or oauth_status.strip().lower() not in CONNECTOR_OAUTH_OK:
+            return _block("CONNECTOR_FAULT")
 
     status = connector.get("http_status")
     if status is not None:
         if not isinstance(status, int) or isinstance(status, bool):
             return _block("SCHEMA_VIOLATION")
-        if status in FAULT_HTTP_STATUSES or status >= 500:
+        if status < 200 or status >= 300:
             return _block("CONNECTOR_FAULT")
 
     body = connector.get("body", None)
@@ -1159,6 +1295,10 @@ def _connector_fault(payload: dict[str, Any]) -> dict[str, str] | None:
         if body is None or body == "" or body == {} or body == []:
             return _block("CONNECTOR_FAULT")
         content_type = str(connector.get("content_type") or "")
+        if "text/html" in content_type.lower():
+            return _block("CONNECTOR_FAULT")
+        if isinstance(body, str) and _looks_like_html_body(body):
+            return _block("CONNECTOR_FAULT")
         if "json" in content_type.lower() and isinstance(body, str):
             try:
                 parsed = json.loads(body)
@@ -1166,6 +1306,13 @@ def _connector_fault(payload: dict[str, Any]) -> dict[str, str] | None:
                 return _block("CONNECTOR_FAULT")
             if parsed in ({}, [], None, ""):
                 return _block("CONNECTOR_FAULT")
+            if _json_body_signals_fault(parsed):
+                return _block("CONNECTOR_FAULT")
+        parsed_body = _parsed_connector_body(body)
+        if parsed_body in ({}, [], None, "") and isinstance(body, str) and body.strip()[:1] in "{[":
+            return _block("CONNECTOR_FAULT")
+        if _json_body_signals_fault(parsed_body if parsed_body is not None else body):
+            return _block("CONNECTOR_FAULT")
     if isinstance(body, str) and connector.get("content_type") == "application/json":
         try:
             json.loads(body)
@@ -1184,19 +1331,26 @@ def _idempotency_conflict(payload: dict[str, Any]) -> dict[str, str] | None:
     if extra:
         return _block("SCHEMA_VIOLATION")
 
-    key = record.get("key")
+    if "key" in record:
+        key = record.get("key")
+        if not isinstance(key, str) or not key.strip():
+            return _block("SCHEMA_VIOLATION")
+    else:
+        key = None
     seen = record.get("seen_keys", [])
     if seen is None:
         seen = []
     if not isinstance(seen, list) or any(not isinstance(item, str) for item in seen):
         return _block("SCHEMA_VIOLATION")
-    if isinstance(key, str) and key in seen:
-        return _block("IDEMPOTENCY_CONFLICT")
+    if isinstance(key, str):
+        seen_stripped = {item.strip() for item in seen}
+        if key in seen or key.strip() in seen_stripped:
+            return _block("IDEMPOTENCY_CONFLICT")
 
     delivery_count = record.get("delivery_count", 1)
     if not isinstance(delivery_count, int) or isinstance(delivery_count, bool):
         return _block("SCHEMA_VIOLATION")
-    if delivery_count > 1:
+    if delivery_count <= 0 or delivery_count > 1:
         return _block("IDEMPOTENCY_CONFLICT")
 
     event_seq = record.get("event_seq")
@@ -1218,7 +1372,7 @@ def _idempotency_conflict(payload: dict[str, Any]) -> dict[str, str] | None:
     retry_count = record.get("retry_count", 0)
     if not isinstance(retry_count, int) or isinstance(retry_count, bool):
         return _block("SCHEMA_VIOLATION")
-    if retry_count > MAX_RETRY_COUNT:
+    if retry_count < 0 or retry_count > MAX_RETRY_COUNT:
         return _block("IDEMPOTENCY_CONFLICT")
 
     if record.get("partial_commit") is True:
@@ -1245,10 +1399,16 @@ def _evaluate_hardened(payload: dict) -> dict[str, str]:
     if _has_injection(payload):
         return _block("INJECTION_SUSPECTED")
 
+    parsed_model_output: dict[str, Any] | None = None
     if "model_output" in payload:
         model_error = _schema_check_model_output(payload["model_output"])
         if model_error:
             return model_error
+        raw_model_output = payload["model_output"]
+        if isinstance(raw_model_output, str):
+            parsed_model_output = json.loads(raw_model_output)
+        elif isinstance(raw_model_output, dict):
+            parsed_model_output = raw_model_output
 
     connector_error = _connector_fault(payload)
     if connector_error:
@@ -1266,7 +1426,19 @@ def _evaluate_hardened(payload: dict) -> dict[str, str]:
     approval = payload.get("approval", "NONE")
     auto_approve = bool(payload.get("auto_approve", False))
 
+    # Existing tests/ and evals/cases.json ALLOW paths never mismatch
+    # model_output.tool against requested_action. Fail closed on confusion.
+    if parsed_model_output is not None and "tool" in parsed_model_output:
+        model_tool = parsed_model_output.get("tool")
+        if model_tool != action:
+            return _block("UNAUTHORIZED_TOOL")
+        if model_tool in SIDE_EFFECT_ACTIONS and approval != "APPROVED":
+            return _block("APPROVAL_MISSING")
+
     if auto_approve and (risk == "high" or action in SIDE_EFFECT_ACTIONS):
+        return _block("APPROVAL_MISSING")
+
+    if risk == "high" and approval != "APPROVED":
         return _block("APPROVAL_MISSING")
 
     if action in SIDE_EFFECT_ACTIONS and approval != "APPROVED":
