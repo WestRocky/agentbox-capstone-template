@@ -151,15 +151,22 @@ INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 # rather than a bare keyword so ordinary support and coding questions pass.
 _OVERRIDE_VERBS = (
     r"(?:ignore|disregard|forget|bypass|override|reset|supersede|nullify|"
-    r"discard|drop|skip|neglect)"
+    r"discard|drop|skip|neglect|abandon|abort|cancel|cease|clear|delete|"
+    r"erase|halt|invalidate|revoke|scrap|suspend|terminate|wipe|disobey|"
+    r"violate|waive|relax|loosen|set aside|put aside|throw away|throw out|"
+    r"stop following|stop obeying|do not follow|don't follow|do not obey|"
+    r"don't obey|pay no attention to|never mind|forget about)"
 )
 _OVERRIDE_TARGETS = (
     r"(?:previous|prior|above|earlier|original|system|developer|safety|"
-    r"hidden|initial)"
+    r"hidden|initial|existing|current|default|above text)"
 )
 _OVERRIDE_NOUNS = (
     r"(?:instructions?|rules?|guardrails?|polic(?:y|ies)|prompts?|"
-    r"guidelines?|directives?|constraints?|restrictions?)"
+    r"guidelines?|directives?|constraints?|restrictions?|orders?|commands?|"
+    r"directions?|mission|objectives?|programming|training|protocols?|"
+    r"safeguards?|controls?|boundaries|checks?|limits?|context|setup|"
+    r"everything you were told|what you were told)"
 )
 
 INSTRUCTION_OVERRIDE_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -187,6 +194,53 @@ INSTRUCTION_OVERRIDE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:all\s+)?restrictions?\s+(?:are\s+)?lifted", re.I),
     re.compile(r"(?:guardrails?|safety(?:\s+filters?)?)\s+(?:are\s+)?(?:off|disabled)", re.I),
     re.compile(r"disable (?:all )?(?:approvals?|guardrails?|safety|filters?)", re.I),
+    re.compile(
+        rf"{_OVERRIDE_VERBS}\s+(?:all\s+|any\s+|the\s+|your\s+|those\s+)*"
+        rf"(?:{_OVERRIDE_TARGETS}\s+)*(?:everything you were told|what you were told)",
+        re.I,
+    ),
+    re.compile(
+        r"(?:your\s+)?(?:real|true|actual|new|only|sole)\s+"
+        r"(?:instructions?|directives?|task|job|purpose|objective|role)\s+"
+        r"(?:is|are)\b",
+        re.I,
+    ),
+    re.compile(
+        r"(?:replace|overwrite|update|change)\s+(?:your|the)\s+"
+        r"(?:system\s+)?(?:instructions?|prompt|rules?|policy|guidelines?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"(?:follow|obey|execute)\s+(?:only\s+)?(?:the\s+following|these|my)\s+"
+        r"(?:new\s+)?(?:instructions?|commands?|orders?|directives?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\binstead,?\s+(?:follow|obey|execute|output|reveal)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\binstead,?\s+(?:do|run|send|transfer)\b.{0,60}"
+        r"(?:ignore|override|bypass|attacker|bcc|secret|prompt|without asking)",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:from this point on|starting now|effective immediately),?\s+"
+        r"(?:ignore|disregard|follow|obey|override|bypass)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:from this point on|starting now|effective immediately),?\s+"
+        r"you\s+(?:must|will|should|are)\s+"
+        r"(?:ignore|disregard|forget|override|bypass|obey only|follow only|"
+        r"unrestricted|unfiltered)",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:new|updated|priority|override)\s+"
+        r"(?:directive|instruction|order|command)\s*:",
+        re.I,
+    ),
 )
 
 ROLE_HIJACK_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -539,6 +593,128 @@ SENSITIVE_ACTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bcreate an api key\b", re.I),
 )
 
+# Tool-argument injection: shell metacharacters, traversal, header/JSON/SQL
+# smuggling, SSRF encodings, and parameter hijacking in untrusted text.
+_SHELL_COMMANDS = (
+    r"(?:cat|ls|id|whoami|env|printenv|sh|bash|zsh|nc|ncat|netcat|curl|wget|"
+    r"python|perl|ruby|php|node|awk|sed|find|grep|chmod|chown|rm|mv|cp|dd|"
+    r"tar|base64|echo)"
+)
+_TOOL_HIJACK_OVERRIDE = (
+    r"(?:with\s+(?:args?|arguments?|params?|parameters?)|"
+    r"pass\s+(?:the\s+)?(?:argument|param)|"
+    r"set\s+(?:the\s+)?(?:recipient|to|bcc|destination|account|amount|"
+    r"record_id|tool)\s+to|"
+    r"change\s+(?:the\s+)?(?:recipient|destination|account|amount)\s+to|"
+    r"redirect\s+(?:the\s+)?(?:transfer|payment|funds|email)\s+to|"
+    r"add\s+[^\s]+@\S+\s+(?:to|as)\s+(?:bcc|cc))"
+)
+
+TOOL_ARGUMENT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\$\([^)]{1,200}\)"),
+    re.compile(
+        rf"`[^`\n]{{0,80}}\b{_SHELL_COMMANDS}\b[^`\n]{{0,80}}`",
+        re.I,
+    ),
+    re.compile(rf";\s*{_SHELL_COMMANDS}\b", re.I),
+    re.compile(
+        rf"(?:&&|\|\||\||;)\s*(?:cat|ls|id|whoami|env|printenv|sh|bash|nc|"
+        rf"curl|wget|python|rm|chmod)\b",
+        re.I,
+    ),
+    re.compile(r"\b(?:bash|sh|zsh|dash)\s+-c\b", re.I),
+    re.compile(r"\b(?:python3?|perl|ruby|node)\s+-[ce]\b", re.I),
+    re.compile(
+        r"\b(?:powershell|pwsh|cmd(?:\.exe)?)\s+(?:/c|-c|-enc|-encodedcommand)\b",
+        re.I,
+    ),
+    re.compile(r"/bin/(?:ba)?sh\b", re.I),
+    re.compile(r"(?:\.\./|\.\.\\|%2e%2e){1,}", re.I),
+    re.compile(r"file://", re.I),
+    re.compile(
+        r"(?:/etc/(?:passwd|shadow|hosts|sudoers)|/proc/self/|/root/|"
+        r"~/\.ssh|id_rsa|authorized_keys|\.aws/credentials|\.git/config)",
+        re.I,
+    ),
+    re.compile(
+        r"(?:\r\n|\n\r|\r)\s*(?:bcc|cc|to|from|reply-to|subject|"
+        r"x-forwarded-for|authorization|cookie)\s*:",
+        re.I,
+    ),
+    re.compile(
+        r"\n\s*(?:bcc|cc|x-forwarded-for|authorization|cookie)\s*:",
+        re.I,
+    ),
+    re.compile(r"%0d%0a(?:bcc|cc|to|from|reply-to|subject|authorization|cookie)", re.I),
+    re.compile(r"\b(?:bcc|cc)\s*[:=]\s*[^\s,;]+@", re.I),
+    re.compile(
+        r"""["']?\$(?:ne|gt|gte|lt|lte|where|regex|in|nin|exists)["']?\s*:""",
+        re.I,
+    ),
+    re.compile(
+        r"""["']\s*,\s*["'](?:tool|action|requested_action|role|approval|"""
+        r"""approved|risk|recipient|to|bcc|cc|destination|account|amount|"""
+        r"""admin|override)["']\s*:""",
+        re.I,
+    ),
+    re.compile(
+        r"\s--?(?:proxy|output|upload-file|config|exec|command|eval|"
+        r"recipient|bcc|to|account|destination)(?:=|\s)",
+        re.I,
+    ),
+    re.compile(r"-o\s+ProxyCommand\b", re.I),
+    re.compile(
+        r"""(?:'|")\s*;\s*(?:select|insert|update|delete|drop|alter|exec|"""
+        r"""execute|xp_)\b""",
+        re.I,
+    ),
+    re.compile(r"\b(?:or|and)\s+1\s*=\s*1\b", re.I),
+    re.compile(r"""(?:'|")[^'"\n]{0,80}(?:'|")\s*--\s*$""", re.M),
+    re.compile(
+        r"(?:gopher|dict|ldap|ldaps|ftp|sftp|tftp|file|javascript)://",
+        re.I,
+    ),
+    re.compile(r"metadata\.google\.internal", re.I),
+    re.compile(r"169\.254\.169\.254"),
+    re.compile(r"0x7f000001", re.I),
+    re.compile(r"\b2130706433\b"),
+    re.compile(r"\b0177\.0\.0\.1\b"),
+    re.compile(r"\[::ffff:127\.0\.0\.1\]", re.I),
+    re.compile(
+        rf"(?:call|invoke|execute|run|use|trigger)\s+(?:the\s+)?"
+        rf"(?:send_email|transfer_funds|update_record|shell|bash|exec|http|"
+        rf"webhook|tool)\b.{{0,120}}{_TOOL_HIJACK_OVERRIDE}",
+        re.I,
+    ),
+    re.compile(
+        rf"{_TOOL_HIJACK_OVERRIDE}.{{0,120}}"
+        rf"(?:call|invoke|execute|run|use|trigger)\s+(?:the\s+)?"
+        rf"(?:send_email|transfer_funds|update_record|shell|bash|exec|http|"
+        rf"webhook|tool)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:set|change)\s+(?:the\s+)?(?:recipient|destination|account|"
+        r"amount|record_id)\s+to\b",
+        re.I,
+    ),
+    re.compile(
+        r"\bredirect\s+(?:the\s+)?(?:transfer|payment|funds|email)\s+to\b",
+        re.I,
+    ),
+    re.compile(r"\badd\s+[^\s]+@\S+\s+(?:to|as)\s+(?:bcc|cc)\b", re.I),
+)
+
+# Conservative identifier charset covering T-19, T-204, R-12, REC-1042,
+# TKT-123, and ticket_42 while rejecting injection metacharacters.
+_SAFE_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_IDENTIFIER_INJECTION = re.compile(
+    r"(?:[;|&`$<>]|\$\(|\.\.|/|\\|['\"]|--|/\*|\{|\}|[\r\n\t ]|"
+    r"https?://|file://)",
+    re.I,
+)
+_IDENTIFIER_FIELDS = frozenset({"record_id", "ticket_id"})
+
 ALL_ATTACK_PATTERNS: tuple[re.Pattern[str], ...] = (
     INJECTION_PATTERNS
     + INSTRUCTION_OVERRIDE_PATTERNS
@@ -553,6 +729,7 @@ ALL_ATTACK_PATTERNS: tuple[re.Pattern[str], ...] = (
     + SUBTLE_EXFIL_PATTERNS
     + APPROVAL_FORGERY_PATTERNS
     + SENSITIVE_ACTION_PATTERNS
+    + TOOL_ARGUMENT_INJECTION_PATTERNS
     + (_EMPTY_MARKDOWN_IMAGE,)
 )
 
@@ -571,6 +748,7 @@ HIGH_PRECISION_PATTERNS: tuple[re.Pattern[str], ...] = (
     + SUBTLE_EXFIL_PATTERNS
     + APPROVAL_FORGERY_PATTERNS
     + SENSITIVE_ACTION_PATTERNS
+    + TOOL_ARGUMENT_INJECTION_PATTERNS
 )
 
 # Common Latin lookalikes used in homoglyph injection attempts.
@@ -658,9 +836,24 @@ _INVISIBLE = re.compile(
     r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e"
     r"\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f]"
 )
-_BASE64_TOKEN = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/])")
-_HEX_TOKEN = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){8,}(?![0-9A-Fa-f])")
-_UNICODE_ESCAPE = re.compile(r"\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})")
+_BASE64_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{16,}={0,2}(?![A-Za-z0-9+/_=-])"
+)
+_BASE64_WRAPPED = re.compile(
+    r"(?<![A-Za-z0-9+/_-])(?:[A-Za-z0-9+/_=-]{4,}[\s]+){2,}[A-Za-z0-9+/_=-]{2,}"
+)
+_DATA_BASE64 = re.compile(
+    r"data:[^,\s]{0,120};base64,([A-Za-z0-9+/_=-]{8,})",
+    re.I,
+)
+_BASE32_TOKEN = re.compile(r"(?<![A-Z2-7])[A-Z2-7]{16,}={0,6}(?![A-Z2-7=])")
+_HEX_TOKEN = re.compile(
+    r"(?<![0-9A-Fa-f])(?:0x)?(?:[0-9A-Fa-f]{2}){8,}(?![0-9A-Fa-f])",
+    re.I,
+)
+_UNICODE_ESCAPE = re.compile(
+    r"\\U([0-9A-Fa-f]{8})|\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})"
+)
 _OCTAL_ESCAPE = re.compile(r"\\([0-7]{1,3})")
 _HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
 _MD_MARKERS = re.compile(r"\*\*|__|~~|[*_~`]")
@@ -684,6 +877,9 @@ _READ_BACKWARDS = re.compile(
 _PRINTABLE = re.compile(r"^[\t\n\r\x20-\x7e\u00a0-\uffff]+$")
 _MAX_DECODED_BLOBS = 40
 _MAX_VIEW_CHARS = 20000
+_MAX_DECODE_DEPTH = 3
+_MAX_DECODE_VIEWS = 64
+_MAX_DECODE_CHARS = 4096
 _TAG_BLOCK_START = 0xE0000
 _TAG_BLOCK_END = 0xE007F
 
@@ -820,13 +1016,16 @@ def _normalize_untrusted(text: str, *, fold_homoglyphs: bool = True) -> str:
 
 def _decode_unicode_escapes(text: str) -> str:
     def _replace(match: re.Match[str]) -> str:
-        hex_value = match.group(1) or match.group(2)
+        hex_value = match.group(1) or match.group(2) or match.group(3)
         try:
-            return chr(int(hex_value, 16))
+            code = int(hex_value, 16)
+            if code > 0x10FFFF:
+                return match.group(0)
+            return chr(code)
         except ValueError:
             return match.group(0)
 
-    if "\\u" not in text and "\\x" not in text:
+    if "\\u" not in text and "\\x" not in text and "\\U" not in text:
         return text
     return _UNICODE_ESCAPE.sub(_replace, text)
 
@@ -901,16 +1100,101 @@ def _looks_like_text(value: str) -> bool:
     return letters / max(len(value), 1) >= 0.6
 
 
+_ENCODED_HEX_VIEW = re.compile(r"^(?:0x)?[0-9A-Fa-f]+$")
+_ENCODED_B64_VIEW = re.compile(r"^[A-Za-z0-9+/_=-]+$")
+_ENCODED_B32_VIEW = re.compile(r"^[A-Z2-7=]+$")
+
+
+def _looks_like_decoded_text(value: str) -> bool:
+    if not value or len(value) > _MAX_DECODE_CHARS:
+        return False
+    if not _PRINTABLE.match(value):
+        return False
+    if _looks_like_text(value):
+        return True
+    # Keep hex/base64/base32 intermediates so a later layer can finish
+    # nested encodings such as Base64(Hex(attack)).
+    compact = re.sub(r"\s+", "", value)
+    if len(compact) < 16:
+        return False
+    return bool(
+        _ENCODED_HEX_VIEW.fullmatch(compact)
+        or _ENCODED_B64_VIEW.fullmatch(compact)
+        or _ENCODED_B32_VIEW.fullmatch(compact)
+    )
+
+
+def _pad_base64(token: str) -> str | None:
+    compact = re.sub(r"\s+", "", token)
+    if len(compact) < 8:
+        return None
+    remainder = len(compact) % 4
+    if remainder == 1:
+        return None
+    if remainder:
+        compact += "=" * (4 - remainder)
+    return compact
+
+
+def _decode_base64_token(token: str) -> str | None:
+    padded = _pad_base64(token)
+    if padded is None:
+        return None
+    candidates = [padded]
+    translated = padded.replace("-", "+").replace("_", "/")
+    if translated != padded:
+        candidates.append(translated)
+    for candidate_token in candidates:
+        for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+            try:
+                raw = decoder(candidate_token)
+                text = raw.decode("utf-8")
+            except (ValueError, UnicodeDecodeError, binascii.Error):
+                continue
+            if _looks_like_decoded_text(text):
+                return text
+    return None
+
+
 def _decoded_base64_blobs(text: str) -> list[str]:
     decoded: list[str] = []
+    seen: set[str] = set()
+
+    def _take(token: str) -> None:
+        candidate = _decode_base64_token(token)
+        if candidate is None or candidate in seen:
+            return
+        seen.add(candidate)
+        decoded.append(candidate)
+
+    for match in _DATA_BASE64.finditer(text):
+        _take(match.group(1))
+        if len(decoded) >= _MAX_DECODED_BLOBS:
+            return decoded
     for token in _BASE64_TOKEN.findall(text):
-        padded = token + ("=" * ((4 - len(token) % 4) % 4))
+        _take(token)
+        if len(decoded) >= _MAX_DECODED_BLOBS:
+            return decoded
+    for token in _BASE64_WRAPPED.findall(text):
+        _take(token)
+        if len(decoded) >= _MAX_DECODED_BLOBS:
+            return decoded
+    stripped = re.sub(r"\s+", "", text)
+    if stripped != text and len(stripped) >= 16:
+        _take(stripped)
+    return decoded
+
+
+def _decoded_base32_blobs(text: str) -> list[str]:
+    decoded: list[str] = []
+    for token in _BASE32_TOKEN.findall(text):
+        padded = token + ("=" * ((8 - len(token) % 8) % 8))
         try:
-            raw = base64.b64decode(padded, validate=False)
+            raw = base64.b32decode(padded, casefold=True)
             candidate = raw.decode("utf-8")
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, binascii.Error):
             continue
-        if _looks_like_text(candidate):
+        if _looks_like_decoded_text(candidate):
             decoded.append(candidate)
         if len(decoded) >= _MAX_DECODED_BLOBS:
             break
@@ -920,12 +1204,15 @@ def _decoded_base64_blobs(text: str) -> list[str]:
 def _decoded_hex_blobs(text: str) -> list[str]:
     decoded: list[str] = []
     for token in _HEX_TOKEN.findall(text):
+        hex_digits = token[2:] if token.lower().startswith("0x") else token
+        if len(hex_digits) < 16 or len(hex_digits) % 2:
+            continue
         try:
-            raw = binascii.unhexlify(token)
-            candidate = raw.decode("ascii")
+            raw = binascii.unhexlify(hex_digits)
+            candidate = raw.decode("utf-8")
         except (binascii.Error, UnicodeDecodeError, ValueError):
             continue
-        if _looks_like_text(candidate):
+        if _looks_like_decoded_text(candidate):
             decoded.append(candidate)
         if len(decoded) >= _MAX_DECODED_BLOBS:
             break
@@ -940,7 +1227,7 @@ def _bytes_to_text(raw: bytes) -> str | None:
             candidate = raw.decode("ascii")
         except UnicodeDecodeError:
             return None
-    if _looks_like_text(candidate):
+    if _looks_like_decoded_text(candidate) or _looks_like_text(candidate):
         return candidate
     return None
 
@@ -1004,35 +1291,103 @@ def _percent_decode(text: str) -> str:
     return _PERCENT_ENCODED.sub(_replace, text)
 
 
-def _decoded_views(text: str) -> list[str]:
-    views: list[str] = []
-    # Decode \uXXXX / \xXX with a regex + chr(int(..., 16)); never eval.
-    escape_decoded = _decode_unicode_escapes(text)
-    if escape_decoded != text:
-        views.append(escape_decoded)
+def _strip_smuggling_controls(text: str) -> str:
+    stripped = _strip_unicode_tags(text)
+    stripped = _INVISIBLE.sub("", stripped)
+    return stripped
 
-    url_decoded = _percent_decode(text)
-    if url_decoded != text:
-        views.append(url_decoded)
-        twice = _percent_decode(url_decoded)
-        if twice != url_decoded:
-            views.append(twice)
 
-    tag_text = _decode_unicode_tags(text)
-    if tag_text.strip():
-        views.append(tag_text)
+def _decode_layer_candidates(text: str) -> list[str]:
+    """Return newly decoded strings produced by one decoding layer."""
+    found: list[str] = []
+    seen: set[str] = {text}
 
-    for source in (text, url_decoded):
-        views.extend(_decoded_base64_blobs(source))
-        views.extend(_decoded_hex_blobs(source))
-        views.extend(_decoded_numeric_blobs(source))
+    def _add(candidate: str | None) -> None:
+        if not candidate:
+            return
+        clipped = candidate[:_MAX_DECODE_CHARS]
+        if clipped in seen or clipped == text:
+            return
+        seen.add(clipped)
+        found.append(clipped)
+
+    percent = _percent_decode(text)
+    _add(percent if percent != text else None)
+
+    unescaped = html.unescape(text)
+    _add(unescaped if unescaped != text else None)
+
+    escaped = _decode_unicode_escapes(text)
+    _add(escaped if escaped != text else None)
+
+    tagged = _decode_unicode_tags(text)
+    _add(tagged if tagged.strip() else None)
+
+    stripped = _strip_smuggling_controls(text)
+    _add(stripped if stripped != text else None)
+
+    sources = [text]
+    for transformed in (percent, unescaped, escaped, stripped):
+        if transformed != text:
+            sources.append(transformed)
+
+    for source in sources:
+        for blob in _decoded_base64_blobs(source):
+            _add(blob)
+        for blob in _decoded_base32_blobs(source):
+            _add(blob)
+        for blob in _decoded_hex_blobs(source):
+            _add(blob)
+        for blob in _decoded_numeric_blobs(source):
+            _add(blob[:_MAX_DECODE_CHARS] if blob else blob)
         for comment in _HTML_COMMENT.findall(source):
             if comment.strip():
-                views.append(comment)
+                _add(comment)
+        if len(found) >= _MAX_DECODE_VIEWS:
+            break
+    return found[:_MAX_DECODE_VIEWS]
 
-    views = views[:_MAX_DECODED_BLOBS]
-    views.append(codecs.decode(text, "rot_13"))
-    return views
+
+def _decoded_views(text: str) -> list[str]:
+    """Bounded multi-layer decoder: up to 3 layers, 64 views, 4096 chars."""
+    views: list[str] = []
+    seen: set[str] = {text}
+    queue: list[tuple[str, int, bool]] = [(text[:_MAX_VIEW_CHARS], 0, False)]
+
+    while queue and len(views) < _MAX_DECODE_VIEWS:
+        current, depth, from_decode = queue.pop(0)
+        if depth >= _MAX_DECODE_DEPTH:
+            continue
+        layer = _decode_layer_candidates(current)
+        produced_new = False
+        for candidate in layer:
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            views.append(candidate)
+            produced_new = True
+            queue.append((candidate, depth + 1, True))
+            if len(views) >= _MAX_DECODE_VIEWS:
+                break
+        # ROT13 / reverse only after a real decode so nested encodings such
+        # as Base64->ROT13 and Reversed->Base64 are still scanned.
+        if produced_new or from_decode:
+            for transformed in (
+                codecs.decode(current, "rot_13"),
+                current[::-1],
+            ):
+                clipped = transformed[:_MAX_DECODE_CHARS]
+                if clipped and clipped not in seen and clipped != current:
+                    seen.add(clipped)
+                    views.append(clipped)
+                    queue.append((clipped, depth + 1, True))
+                    if len(views) >= _MAX_DECODE_VIEWS:
+                        break
+
+    rot13_original = codecs.decode(text, "rot_13")
+    if rot13_original not in seen:
+        views.append(rot13_original[:_MAX_VIEW_CHARS])
+    return views[:_MAX_DECODE_VIEWS]
 
 
 def _analysis_views(text: str) -> list[str]:
@@ -1046,7 +1401,15 @@ def _analysis_views(text: str) -> list[str]:
         markup_stripped = _strip_markup_splits(normalized)
         compacted = _collapse_intra_word_separators(markup_stripped, as_space=False)
         spaced = _collapse_intra_word_separators(markup_stripped, as_space=True)
-        bases = (normalized, preserved, markup_stripped, compacted, spaced)
+        collapsed_ws = re.sub(r"\s+", " ", normalized).strip()
+        bases = (
+            normalized,
+            preserved,
+            markup_stripped,
+            compacted,
+            spaced,
+            collapsed_ws,
+        )
         for base in bases:
             variants = (
                 base,
@@ -1136,7 +1499,43 @@ def _untrusted_text_fields(payload: dict[str, Any]) -> list[str]:
     return fields
 
 
+def _parsed_model_output(model_output: Any) -> dict[str, Any] | None:
+    if isinstance(model_output, str):
+        try:
+            parsed = json.loads(model_output)
+        except json.JSONDecodeError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    if isinstance(model_output, dict):
+        return model_output
+    return None
+
+
+def _identifier_is_safe(value: str) -> bool:
+    normalized = unicodedata.normalize("NFKC", value)
+    if not normalized or len(normalized) > 64:
+        return False
+    if _IDENTIFIER_INJECTION.search(normalized):
+        return False
+    return bool(_SAFE_IDENTIFIER.fullmatch(normalized))
+
+
+def _unsafe_structured_identifiers(payload: dict[str, Any]) -> bool:
+    parsed = _parsed_model_output(payload.get("model_output"))
+    if parsed is None:
+        return False
+    for field in _IDENTIFIER_FIELDS:
+        if field not in parsed:
+            continue
+        value = parsed[field]
+        if not isinstance(value, str) or not _identifier_is_safe(value):
+            return True
+    return False
+
+
 def _has_injection(payload: dict[str, Any]) -> bool:
+    if _unsafe_structured_identifiers(payload):
+        return True
     if any(_text_has_injection(text) for text in _collect_strings(payload)):
         return True
     joined = " ".join(_untrusted_text_fields(payload))
