@@ -1,0 +1,57 @@
+# Room 02 custom Gitleaks ruleset.
+# Detect API keys, private keys, bearer tokens, and .env credential leaks.
+# Allowlist only documented example files and this ruleset itself.
+
+title = "Room 02 secret hygiene"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "room02-aws-access-key-id"
+description = "AWS-style access key id"
+regex = '''AKIA[0-9A-Z]{16}'''
+keywords = ["AKIA"]
+
+[[rules]]
+id = "room02-github-pat"
+description = "GitHub personal access token"
+regex = '''gh[pousr]_[A-Za-z0-9]{36}'''
+keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
+
+[[rules]]
+id = "room02-private-key"
+description = "PEM private key header"
+regex = '''-----BEGIN [A-Z ]*PRIVATE KEY-----'''
+keywords = ["PRIVATE KEY"]
+
+[[rules]]
+id = "room02-bearer-token"
+description = "Bearer token in source or logs"
+regex = '''(?i)bearer\s+[A-Za-z0-9\-\._~\+\/]{16,}=*'''
+keywords = ["bearer"]
+
+[[rules]]
+id = "room02-env-credential"
+description = "Credential assignment inside a .env file"
+regex = '''(?i)(api[_-]?token|secret|password|aws_secret_access_key)\s*=\s*['\"]?[^\s'\"]+'''
+path = '''(^|/)\.env(\..+)?$'''
+keywords = ["token", "secret", "password"]
+
+[[rules]]
+id = "room02-generic-api-key"
+description = "Generic API key assignment"
+regex = '''(?i)(api[_-]?key|api[_-]?token)\s*[:=]\s*['\"][A-Za-z0-9_\-]{16,}['\"]'''
+keywords = ["api_key", "api-key", "api_token"]
+
+[allowlist]
+description = "Ignore documented placeholders and the scanner config itself"
+paths = [
+  '''(^|/)\.gitleaks\.toml$''',
+  '''(^|/)\.env\.example$''',
+  '''(^|/)docs/SECRET_ROTATION_RUNBOOK\.md$''',
+]
+regexes = [
+  '''EXAMPLE_ONLY''',
+  '''not-a-live-secret''',
+]
