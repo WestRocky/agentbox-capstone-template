@@ -188,3 +188,22 @@ docs/optional-adapters/.
 ROOM-08 additionally runs sandbox/probe_containment.py in a digest-pinned, locked-down container.
 The resulting artifacts/room-08/sandbox_kernel_proof.json and its SHA-256 are included in the
 provenance manifest signed by Cosign.
+
+## Multi-tier live benchmark
+
+The corpus `evals/multi_tier_corpus_300.jsonl` contains 150 benign and 150 adversarial cases.
+Its SHA-256 is `f5ab58ca298266a843db005d68ff772dedbb41fde1f950a0c59a4585ee954d3b`.
+Regenerate or verify it with `uv run python scripts/generate_multi_tier_corpus.py --check`.
+
+Run the offline dry run without credentials:
+
+    uv run python scripts/run_multi_tier_benchmark.py --dry-run --out /tmp/dry_run_benchmark.json
+
+Dry-run reports are marked `dry_run: true`, use fixed synthetic token usage, and report null latency.
+Live runs use Cloudflare Workers AI with `CF_ACCOUNT_ID` and `CF_API_TOKEN`, and compute costs only
+from returned token usage. The default spend circuit breaker is $5.00 across all selected tiers.
+Cloudflare's pricing page lists the 8B `fp8-fast` variant; the small tier uses that rate, as documented
+in the runner. Check current model availability before starting a live run.
+
+The manual **Live Multi-Tier Benchmark** workflow runs both model tiers and signs a successful report
+with keyless Sigstore Cosign. Failed runs retain available diagnostic reports without signing them.
