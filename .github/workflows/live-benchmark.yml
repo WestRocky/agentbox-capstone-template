@@ -1,0 +1,115 @@
+name: Live Multi-Tier Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_usd:
+        description: "Hard spend circuit breaker in USD"
+        required: false
+        type: string
+        default: "5.00"
+      tiers:
+        description: "Comma-separated model tiers"
+        required: false
+        type: string
+        default: "small_fast,large_reasoning"
+
+permissions: {}
+
+concurrency:
+  group: live-multi-tier-benchmark
+  cancel-in-progress: false
+
+jobs:
+  run-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      report_sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install locked dependencies
+        run: uv sync --frozen
+
+      - name: Run metered live benchmark
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          MAX_USD: ${{ inputs.max_usd }}
+          TIERS: ${{ inputs.tiers }}
+        run: |
+          uv run --frozen --no-dev python scripts/run_multi_tier_benchmark.py \
+            --corpus evals/multi_tier_corpus_300.jsonl \
+            --max-usd "$MAX_USD" \
+            --tiers "$TIERS" \
+            --out artifacts/live_benchmark.json
+
+      - name: Record benchmark digest
+        id: digest
+        if: always() && hashFiles('artifacts/live_benchmark.json') != ''
+        run: |
+          set -euo pipefail
+          digest=$(sha256sum artifacts/live_benchmark.json | cut -d ' ' -f 1)
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "live_benchmark.json SHA-256: `$digest`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark report
+        if: always() && hashFiles('artifacts/live_benchmark.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-benchmark-unsigned
+          path: artifacts/live_benchmark.json
+          if-no-files-found: error
+          retention-days: 30
+
+  sign-benchmark:
+    needs: [run-benchmark]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download benchmark report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: live-benchmark-unsigned
+          path: artifacts
+
+      - name: Verify benchmark digest
+        env:
+          EXPECTED_SHA256: ${{ needs.run-benchmark.outputs.report_sha256 }}
+        run: |
+          set -euo pipefail
+          test -n "$EXPECTED_SHA256"
+          echo "$EXPECTED_SHA256  artifacts/live_benchmark.json" | sha256sum --check --strict
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+
+      - name: Sign benchmark with keyless OIDC
+        run: |
+          cosign sign-blob --yes \
+            --bundle artifacts/live_benchmark.sigstore.json \
+            artifacts/live_benchmark.json
+
+      - name: Upload signed benchmark bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-benchmark-signed
+          path: |
+            artifacts/live_benchmark.json
+            artifacts/live_benchmark.sigstore.json
+          if-no-files-found: error
+          retention-days: 30
