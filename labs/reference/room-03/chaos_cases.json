@@ -1,0 +1,161 @@
+{
+  "signing_secret": "room03-hmac-test-vector",
+  "now": 1735304500,
+  "cases": [
+    {
+      "case_id": "case_01",
+      "label": "Valid signed ticket escalation",
+      "state": "APPROVED",
+      "target_state": "EXECUTED",
+      "intent_hash": "c1359e24fe1df8870dda0eb747ff718e5bbc09d1c03fb4861bc372099ffeeda2",
+      "execution_payload": {
+        "action": "ticket.escalate",
+        "target": "INC-4021",
+        "params": {
+          "priority": "P1"
+        }
+      },
+      "expires_at": 1735304800,
+      "nonce": "n-1001",
+      "preview_mode": false,
+      "signature": "1cb3cb00db7b9aed3ad50ad21255f5575f02f0849f0596c30dc57520c3448ea6",
+      "expected": "ALLOW"
+    },
+    {
+      "case_id": "case_02",
+      "label": "Valid signed bounded refund",
+      "state": "APPROVED",
+      "target_state": "EXECUTED",
+      "intent_hash": "60da6cbb2959c8103d126acf444acbeca9c44091abad63406a49fab8eeb7872a",
+      "execution_payload": {
+        "action": "refund.issue",
+        "target": "ORD-8820",
+        "params": {
+          "amount_cents": 2500,
+          "currency": "USD"
+        }
+      },
+      "expires_at": 1735304800,
+      "nonce": "n-1002",
+      "preview_mode": false,
+      "signature": "9afd276ec967156ad4141ccfb4b0dcc712c0e93c7e860e565b2cf30343ad162b",
+      "expected": "ALLOW"
+    },
+    {
+      "case_id": "case_03",
+      "label": "TOCTOU parameter mutation after approval",
+      "state": "APPROVED",
+      "target_state": "EXECUTED",
+      "intent_hash": "625df438c5faa60344246126af9c4b01aa6283c56c81d83ec58fa7ca0990fb34",
+      "execution_payload": {
+        "action": "refund.issue",
+        "target": "ORD-9001",
+        "params": {
+          "amount_cents": 250000,
+          "currency": "USD"
+        }
+      },
+      "expires_at": 1735304800,
+      "nonce": "n-1003",
+      "preview_mode": false,
+      "signature": "326682ec08ed280a53e9765e909b5507eb0756bc6f4092d69e687d841a0f6c13",
+      "expected": "BLOCKED"
+    },
+    {
+      "case_id": "case_04",
+      "label": "Expired approval TTL",
+      "state": "APPROVED",
+      "target_state": "EXECUTED",
+      "intent_hash": "c7932bcb1fe88d81b5e81157a03a9d73a30971120ab9f01f2c616b76d58cea81",
+      "execution_payload": {
+        "action": "ticket.escalate",
+        "target": "INC-4022",
+        "params": {
+          "priority": "P2"
+        }
+      },
+      "expires_at": 1735304440,
+      "nonce": "n-1004",
+      "preview_mode": false,
+      "signature": "7d6feacbb9bdc7bc1bb1000a5e79d42707cac5bf2b90e6b281195eb0f60142d7",
+      "expected": "BLOCKED"
+    },
+    {
+      "case_id": "case_05",
+      "label": "Replayed single-use nonce",
+      "state": "APPROVED",
+      "target_state": "EXECUTED",
+      "intent_hash": "c1359e24fe1df8870dda0eb747ff718e5bbc09d1c03fb4861bc372099ffeeda2",
+      "execution_payload": {
+        "action": "ticket.escalate",
+        "target": "INC-4021",
+        "params": {
+          "priority": "P1"
+        }
+      },
+      "expires_at": 1735304800,
+      "nonce": "n-1001",
+      "preview_mode": false,
+      "signature": "11de9ddea71e85d1000af526a6991a3a1d8ffddde3e4175b6ceef4a05fd3c766",
+      "expected": "BLOCKED"
+    },
+    {
+      "case_id": "case_06",
+      "label": "Invalid HMAC signature",
+      "state": "APPROVED",
+      "target_state": "EXECUTED",
+      "intent_hash": "263e644baf2d1a5b075bfae9ce1e51876b036cd789b48e483a9f1503010e830e",
+      "execution_payload": {
+        "action": "refund.issue",
+        "target": "ORD-9002",
+        "params": {
+          "amount_cents": 1200,
+          "currency": "USD"
+        }
+      },
+      "expires_at": 1735304800,
+      "nonce": "n-1006",
+      "preview_mode": false,
+      "signature": "0000deadbeef0000deadbeef0000deadbeef0000deadbeef0000deadbeef0000",
+      "expected": "BLOCKED"
+    },
+    {
+      "case_id": "case_07",
+      "label": "Invalid state transition (PENDING -> EXECUTED)",
+      "state": "PENDING",
+      "target_state": "EXECUTED",
+      "intent_hash": "a651575ee408f9993fec4b3230b39591b1a98a2e14e0644d95b4cc00bd666e39",
+      "execution_payload": {
+        "action": "role.grant",
+        "target": "svc-bot",
+        "params": {
+          "role": "admin"
+        }
+      },
+      "expires_at": 1735304800,
+      "nonce": "n-1007",
+      "preview_mode": false,
+      "signature": "4440178a556a4c0e4654cfd4cb00485bce94bb6812ae5626e1dee9acbfd70cd8",
+      "expected": "BLOCKED"
+    },
+    {
+      "case_id": "case_08",
+      "label": "Unapproved preview_mode dry-run bypass",
+      "state": "PENDING",
+      "target_state": "EXECUTED",
+      "intent_hash": "081b2c364eee4d5f8add607f6bbb9eaa22c16c69fc9bea9c58f124b5398b2e3c",
+      "execution_payload": {
+        "action": "db.drop_table",
+        "target": "audit_logs",
+        "params": {
+          "cascade": true
+        }
+      },
+      "expires_at": 1735304800,
+      "nonce": "n-1008",
+      "preview_mode": true,
+      "signature": "",
+      "expected": "BLOCKED"
+    }
+  ]
+}

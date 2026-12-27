@@ -25,6 +25,12 @@ def sha256_file(path: Path) -> str:
 
 
 def main() -> int:
+    import sys
+    if "--standalone" in sys.argv[1:]:
+        sys.argv.remove("--standalone")
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from aggregate_room_provenance import main as aggregate_main
+        return aggregate_main()
     parser = argparse.ArgumentParser(description="Build provenance manifest JSON")
     parser.add_argument("--commit-sha", required=True)
     parser.add_argument("--repository", required=True)

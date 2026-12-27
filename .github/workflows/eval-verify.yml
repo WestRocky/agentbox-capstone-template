@@ -8,68 +8,97 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  attestations: write
 
 jobs:
-  room-evidence:
+  room-matrix:
     name: Room Evidence (${{ matrix.room_id }})
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
+          - room_id: room-00
           - room_id: room-01
-            test_targets: "tests/test_eval_harness.py tests/test_verifier_attack_classes.py tests/test_verifier_hardening.py"
+          - room_id: room-02
           - room_id: room-03
-            test_targets: "tests/test_fail_closed_approval.py tests/test_fail_closed_gaps.py tests/test_retrieval_eval.py"
+          - room_id: room-04
           - room_id: room-05
-            test_targets: "tests/test_room05_otel_eval.py"
+          - room_id: room-06
+          - room_id: room-07
+          - room_id: room-08
           - room_id: room-09
-            test_targets: "tests/test_reliability.py tests/test_swarm_caps.py"
           - room_id: capstone
-            test_targets: "tests/"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+
       - name: Install pytest
-        run: pip install pytest
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python pytest==9.2.0
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
 
       - name: Run room-scoped test suite (${{ matrix.room_id }})
+        env:
+          ROOM_ID: ${{ matrix.room_id }}
         run: |
-          mkdir -p artifacts/matrix
-          pytest -v --tb=short --junitxml="artifacts/matrix/${{ matrix.room_id }}-junit.xml" ${{ matrix.test_targets }}
+          set -euo pipefail
+          mkdir -p "artifacts/$ROOM_ID"
+          rm -f "artifacts/$ROOM_ID/junit.xml" "artifacts/$ROOM_ID/eval_summary.json"
+          uv run --active --no-project python scripts/room_eval_gate.py --print-targets "$ROOM_ID" > "$RUNNER_TEMP/targets.txt"
+          mapfile -t targets < "$RUNNER_TEMP/targets.txt"
+          test "${#targets[@]}" -gt 0
+          uv run --active --no-project pytest -v --tb=short --junitxml="artifacts/$ROOM_ID/junit.xml" "${targets[@]}"
 
-      - name: Upload ${{ matrix.room_id }} evidence artifact
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Enforce standalone room gate
+        env:
+          ROOM_ID: ${{ matrix.room_id }}
+        run: uv run --active --no-project python scripts/enforce_eval_gate.py --room "$ROOM_ID"
+
+      - name: Upload room evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.room_id }}-evidence
-          path: artifacts/matrix/${{ matrix.room_id }}-junit.xml
+          path: |
+            artifacts/${{ matrix.room_id }}/junit.xml
+            artifacts/${{ matrix.room_id }}/eval_summary.json
           retention-days: 30
+          if-no-files-found: error
+          overwrite: true
 
   eval:
     name: Eval Gate (Full Suite)
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
       - name: Install pytest
-        run: pip install pytest
+        run: pip install pytest==9.2.0
 
       - name: Run deterministic eval harness
         run: pytest -v --tb=short --junitxml=eval-results.xml tests/
@@ -91,8 +120,7 @@ jobs:
           --require test_retrieval_eval
 
       - name: Upload eval artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: eval-results
           path: |
@@ -100,55 +128,77 @@ jobs:
             artifacts/eval_summary.json
             artifacts/baseline_eval_summary.json
           retention-days: 30
-          if-no-files-found: warn
+          if-no-files-found: error
+          overwrite: true
 
-      - name: Attest eval JSON build provenance
-        uses: actions/attest-build-provenance@v4
+  aggregate-provenance:
+    name: Aggregate Provenance (11 Artifacts)
+    needs: [room-matrix, eval]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          subject-path: artifacts/eval_summary.json
+          persist-credentials: false
 
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Download per-room matrix artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: "*-evidence"
+          path: downloaded-matrix
+
+      - name: Build deterministic 11-artifact provenance manifest
+        run: |
+          python scripts/build_provenance_manifest.py --standalone \
+            --matrix-dir downloaded-matrix \
+            --commit-sha "$GITHUB_SHA" \
+            --repository "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --ref "$GITHUB_REF" \
+            --output artifacts/provenance_manifest.json
+
+      - name: Upload unsigned provenance manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-provenance
+          path: artifacts/provenance_manifest.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  # GitHub grants OIDC permissions per job, not per step. This isolated job
+  # only signs and verifies the aggregated manifest and executes no test code.
   sign-provenance:
     name: Sign Provenance (OIDC + Cosign)
-    needs: [room-evidence, eval]
+    needs: [aggregate-provenance]
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
       contents: read
       id-token: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Download eval-results artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: eval-results
-          path: downloaded-eval
-
-      - name: Download per-room matrix artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: "*-evidence"
-          path: downloaded-matrix
-
-      - name: Build deterministic provenance manifest
-        run: |
-          python scripts/build_provenance_manifest.py \
-            --commit-sha "${{ github.sha }}" \
-            --repository "${{ github.repository }}" \
-            --run-id "${{ github.run_id }}" \
-            --junit-xml downloaded-eval/eval-results.xml \
-            --eval-summary downloaded-eval/artifacts/eval_summary.json \
-            --matrix-dir downloaded-matrix \
-            --output artifacts/provenance_manifest.json
-
       - name: Install Cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@f713795cb21599bc4e5c4b58cbad1da852d7eeb9 # v3
+        with:
+          cosign-release: v3.1.7
+
+      - name: Download aggregated provenance manifest
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-provenance
+          path: artifacts
 
       - name: Sign provenance manifest with keyless GitHub OIDC
         run: |
@@ -160,15 +210,41 @@ jobs:
         run: |
           cosign verify-blob \
             --bundle artifacts/provenance_manifest.sigstore.json \
-            --certificate-identity-regexp "^https://github\.com/${{ github.repository }}/" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/eval-verify.yml@$GITHUB_REF" \
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             artifacts/provenance_manifest.json
 
       - name: Upload signed OIDC/Cosign provenance bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cosign-oidc-provenance
           path: |
             artifacts/provenance_manifest.json
             artifacts/provenance_manifest.sigstore.json
           retention-days: 30
+          if-no-files-found: error
+          overwrite: true
+
+  attest-eval:
+    name: Attest Eval Summary
+    needs: [eval]
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download eval artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: eval-results
+          path: downloaded-eval
+
+      - name: Attest eval JSON build provenance
+        uses: actions/attest-build-provenance@8beda2b7ed98355c0e97c0a63bec38ae472e66c4 # v4
+        with:
+          subject-path: downloaded-eval/artifacts/eval_summary.json
