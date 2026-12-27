@@ -64,10 +64,38 @@ jobs:
           test "${#targets[@]}" -gt 0
           uv run --active --no-project pytest -v --tb=short --junitxml="artifacts/$ROOM_ID/junit.xml" "${targets[@]}"
 
+      - name: Verify empirical container and kernel containment
+        if: matrix.room_id == 'room-08'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/room-08
+          rm -f artifacts/room-08/sandbox_kernel_proof.json
+          chmod a+r sandbox/probe_containment.py
+          status=0
+          docker run --rm \
+            --network=none \
+            --read-only \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --security-opt="seccomp=$(pwd)/sandbox/seccomp_restrictive.json" \
+            --user 65534:65534 \
+            -v "$(pwd)/sandbox/probe_containment.py:/probe.py:ro" \
+            python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 \
+            python3 /probe.py > artifacts/room-08/sandbox_kernel_proof.json || status=$?
+          cat artifacts/room-08/sandbox_kernel_proof.json
+          exit "$status"
+
       - name: Enforce standalone room gate
         env:
           ROOM_ID: ${{ matrix.room_id }}
-        run: uv run --active --no-project python scripts/enforce_eval_gate.py --room "$ROOM_ID"
+        run: |
+          set -euo pipefail
+          if [ "$ROOM_ID" = "room-08" ]; then
+            uv run --active --no-project python scripts/enforce_eval_gate.py --room "$ROOM_ID" --require-kernel-proof
+          else
+            uv run --active --no-project python scripts/enforce_eval_gate.py --room "$ROOM_ID"
+          fi
 
       - name: Upload room evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -76,6 +104,7 @@ jobs:
           path: |
             artifacts/${{ matrix.room_id }}/junit.xml
             artifacts/${{ matrix.room_id }}/eval_summary.json
+            artifacts/${{ matrix.room_id }}/sandbox_kernel_proof.json
           retention-days: 30
           if-no-files-found: error
           overwrite: true

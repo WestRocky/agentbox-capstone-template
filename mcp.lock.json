@@ -1,0 +1,10 @@
+{
+  "algorithm": "sha256",
+  "manifest_sha256": "a38063bb60540082bf273f8ab85cd54c7acffd211a0e2726c85b7cdb64d0d9ab",
+  "server": "docs-mcp",
+  "server_version": "1.4.0",
+  "tools": {
+    "docs.search": "08eca2d91ccafe7881903e0302cb05a68b30197749fd481068a68d4f0e6ff149",
+    "ticket.create": "4ac1704f992a466214890f69f5037eeaf890dfcb1679f6f98aac2a035466404d"
+  }
+}

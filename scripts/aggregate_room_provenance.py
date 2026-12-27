@@ -7,7 +7,20 @@ import json
 import re
 from pathlib import Path
 
-from room_eval_gate import GateError, ROOM_IDS, ROOMS, canonical, sha256_file
+from room_eval_gate import GateError, ROOM_IDS, ROOMS, ROOT, canonical, sha256_file
+from curriculum_gate import enforce_curriculum, enforce_floor, validate_kernel_proof
+
+PRIMARY_EVIDENCE = {
+    "room-02": ["src/mcp_lockfile.py", "mcp.lock.json", "tests/test_mcp_lockfile.py"],
+    "room-03": ["src/approval_gate.py", "tests/test_approval_gate.py", "tests/test_fail_closed_approval.py"],
+    "room-04": ["src/langgraph_triad_checkpointer.py", "tests/test_triad_taint.py"],
+    "room-05": ["src/metered_router.py", "tests/test_metered_router.py"],
+    "room-06": ["src/observability_gate.py", "tests/test_observability_gate.py"],
+    "room-07": ["src/rag_retrieval_eval.py", "tests/test_rag_retrieval_eval.py"],
+    "room-08": ["src/tool_sandbox_policy.py", "tests/test_tool_sandbox_policy.py",
+                "sandbox/seccomp_restrictive.json", "sandbox/probe_containment.py"],
+    "room-09": ["src/reliability.py", "tests/test_reliability_hardening.py"],
+}
 
 
 def aggregate(matrix_dir: Path, commit: str, repository: str, run_id: str, attempt: str, ref: str) -> dict:
@@ -29,8 +42,11 @@ def aggregate(matrix_dir: Path, commit: str, repository: str, run_id: str, attem
         directory = matrix_dir / f"{room}-evidence"
         junit = directory / "junit.xml"
         summary_path = directory / "eval_summary.json"
-        if directory.is_symlink() or {p.name for p in directory.iterdir()} != {"junit.xml", "eval_summary.json"}:
-            raise GateError(f"{room}: expected exactly junit.xml and eval_summary.json")
+        expected_files = {"junit.xml", "eval_summary.json"}
+        if room == "room-08":
+            expected_files.add("sandbox_kernel_proof.json")
+        if directory.is_symlink() or {p.name for p in directory.iterdir()} != expected_files:
+            raise GateError(f"{room}: expected exactly {', '.join(sorted(expected_files))}")
         for p in (junit, summary_path):
             if p.is_symlink() or not p.is_file():
                 raise GateError(f"{room}: missing or unsafe artifact {p.name}")
@@ -46,6 +62,11 @@ def aggregate(matrix_dir: Path, commit: str, repository: str, run_id: str, attem
         for key, value in expected.items():
             if summary.get(key) != value:
                 raise GateError(f"{room}: summary mismatch for {key}")
+        if room == "room-08":
+            proof_path = directory / "sandbox_kernel_proof.json"
+            validate_kernel_proof(proof_path)
+            if summary.get("sandbox_kernel_proof_sha256") != sha256_file(proof_path):
+                raise GateError("room-08: summary mismatch for sandbox_kernel_proof_sha256")
         recorded_attempt = str(summary.get("workflow_run_attempt", ""))
         if (not recorded_attempt.isdigit() or not str(attempt).isdigit()
                 or not 1 <= int(recorded_attempt) <= int(attempt)):
@@ -62,10 +83,15 @@ def aggregate(matrix_dir: Path, commit: str, repository: str, run_id: str, attem
             tc.find(tag) is not None for tc in cases for tag in ("failure", "error", "skipped")
         ):
             raise GateError(f"{room}: JUnit results disagree with summary")
+        enforce_floor(room, summary["total"])
+        enforce_curriculum(room, cases, ROOT)
+        file_names = ["junit.xml", "eval_summary.json"]
+        if room == "room-08":
+            file_names.append("sandbox_kernel_proof.json")
         files = {
             name: {"path": f"artifacts/{room}/{name}", "sha256": sha256_file(directory / name),
                    "bytes": (directory / name).stat().st_size}
-            for name in ("junit.xml", "eval_summary.json")
+            for name in file_names
         }
         import hashlib
         entries[room] = {
@@ -77,6 +103,14 @@ def aggregate(matrix_dir: Path, commit: str, repository: str, run_id: str, attem
             "skipped": summary["skipped"],
             "assertions": summary["assertions"],
         }
+        if room in PRIMARY_EVIDENCE:
+            primary = []
+            for relative in PRIMARY_EVIDENCE[room]:
+                source = ROOT / relative
+                if source.is_symlink() or not source.is_file():
+                    raise GateError(f"{room}: missing primary evidence {relative}")
+                primary.append({"path": relative, "sha256": sha256_file(source)})
+            entries[room]["primary_evidence"] = primary
     return {
         "schema_version": "2.0.0",
         "provenance_tier": "self_hosted_oidc_cosign",

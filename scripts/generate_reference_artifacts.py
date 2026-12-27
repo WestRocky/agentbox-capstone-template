@@ -70,7 +70,7 @@ def main() -> int:
     comparison = build_comparison_report(baseline, hardened)
 
     eval_run = run_pytest(["tests/test_eval_harness.py"])
-    approval_run = run_pytest(["tests/test_fail_closed_approval.py"])
+    approval_run = run_pytest(["tests/test_fail_closed_approval.py", "tests/test_approval_gate.py"])
     reliability_run = run_pytest(["tests/test_reliability.py"])
     full_run = run_pytest(["tests/"])
 
@@ -109,12 +109,12 @@ def main() -> int:
     }
     room_03 = {
         "room_id": "ROOM-03",
-        "title": "External Approval Gates (n8n)",
+        "title": "Cryptographic Human-in-the-Loop Approval Gates",
         "generated_at_utc": now,
         "commit_sha": sha,
         "implementation": [
             "src/approval_gate.py",
-            "workflows/fail_closed_approval_gate.n8n.json",
+            "tests/test_approval_gate.py",
             "tests/test_fail_closed_approval.py",
         ],
         "pytest": approval_run,

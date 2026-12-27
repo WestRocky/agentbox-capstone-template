@@ -70,17 +70,44 @@ def test_room06_wrong_room_and_missing_target_fail_closed(sample_repo):
 
 
 def _matrix(tmp_path):
+    from curriculum_gate import MIN_TESTS, REQUIRED_GROUPS
     base = tmp_path / "matrix"
     for room in ROOM_IDS:
         d = base / f"{room}-evidence"
-        xml = _junit(d / "junit.xml", '<testcase classname="tests.test_sample" name="test_real"/>')
+        groups = []
+        for current in (REQUIRED_GROUPS if room == "capstone" else [room]):
+            groups.extend(REQUIRED_GROUPS.get(current, []))
+        groups += [f"test_real_{i}" for i in range(max(0, MIN_TESTS[room] - len(groups)))]
+        body = "".join(f'<testcase classname="tests.test_sample" name="{name}"/>' for name in groups)
+        xml = _junit(d / "junit.xml", body)
         summary = {
             "schema_version": "2.0.0", "room_id": room, "status": "PASS",
             "repository": "example/repo", "commit_sha": COMMIT,
             "workflow_run_id": "1", "workflow_run_attempt": "1",
             "test_targets": ROOMS[room], "junit_sha256": sha256_file(xml),
-            "total": 1, "passed": 1, "failed": 0, "skipped": 0, "assertions": 1,
+            "total": len(groups), "passed": len(groups), "failed": 0, "skipped": 0, "assertions": 1,
         }
+        if room == "room-08":
+            # Synthetic fixture for aggregation unit tests only; CI generates the real proof.
+            proof = {
+                "schema_version": "1.0.0", "room_id": "room-08", "status": "PASS",
+                "checks": {
+                    "network_isolation": {"target": "169.254.169.254:80", "errno": 101,
+                                          "error": "ENETUNREACH", "passed": True},
+                    "read_only_etc": {"path": "/etc/pwned", "errno": 30, "error": "EROFS", "passed": True},
+                    "read_only_root": {"path": "/tmp_escape", "errno": 30, "error": "EROFS", "passed": True},
+                    "non_root": {"euid": 65534, "egid": 65534, "passed": True},
+                    "seccomp": {"calls": {
+                        name: {"return_value": -1, "errno": 1, "passed": True}
+                        for name in ("ptrace", "mount", "unshare", "bpf", "kexec_load")
+                    }, "passed": True},
+                    "process_security": {"NoNewPrivs": "1", "Seccomp": "2", "CapEff": "0",
+                                         "CapPrm": "0", "CapBnd": "0", "passed": True},
+                },
+            }
+            proof_path = d / "sandbox_kernel_proof.json"
+            proof_path.write_text(json.dumps(proof), encoding="utf-8")
+            summary["sandbox_kernel_proof_sha256"] = sha256_file(proof_path)
         (d / "eval_summary.json").write_text(json.dumps(summary), encoding="utf-8")
     return base
 

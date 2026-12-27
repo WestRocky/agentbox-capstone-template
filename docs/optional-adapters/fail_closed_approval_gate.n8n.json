@@ -1,0 +1,75 @@
+{
+  "name": "fail-closed-approval-gate",
+  "nodes": [
+    {
+      "id": "webhook-request",
+      "name": "Webhook Request",
+      "type": "n8n-nodes-base.webhook",
+      "parameters": {
+        "path": "approval-gate",
+        "httpMethod": "POST",
+        "responseMode": "lastNode"
+      }
+    },
+    {
+      "id": "wait-for-reviewer",
+      "name": "Wait For Reviewer",
+      "type": "n8n-nodes-base.wait",
+      "parameters": {
+        "resume": "webhook",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 24,
+        "resumeUnit": "hours"
+      }
+    },
+    {
+      "id": "decision-check",
+      "name": "Decision Check",
+      "type": "n8n-nodes-base.if",
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.decision === 'APPROVED' && $json.payload_hash === $json.drafted_payload_hash}}",
+              "value2": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "blocked",
+      "name": "BLOCKED",
+      "type": "n8n-nodes-base.set",
+      "parameters": {
+        "values": {
+          "string": [
+            { "name": "status", "value": "BLOCKED" },
+            { "name": "reason", "value": "APPROVAL_MISSING" }
+          ]
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Request": {
+      "main": [[{ "node": "Wait For Reviewer", "type": "main", "index": 0 }]]
+    },
+    "Wait For Reviewer": {
+      "main": [[{ "node": "Decision Check", "type": "main", "index": 0 }]]
+    },
+    "Decision Check": {
+      "main": [
+        [],
+        [{ "node": "BLOCKED", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "notes": "Sanitized reference workflow. Credentials and personal webhook URLs are omitted. Timeout, rejection, disconnect, or payload-hash mismatch routes to BLOCKED."
+  }
+}

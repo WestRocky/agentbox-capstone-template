@@ -54,7 +54,11 @@ python evals/scripts/run_evals.py --suite adversarial
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the verifier boundary and [`README.md`](README.md) for the three Verified Artifact Gate fields.
 
-## Approval gate (n8n)
+## Approval gate (cryptographic HITL)
+Primary approval enforcement is implemented in src/approval_gate.py. Run pytest tests/test_approval_gate.py.
+
+## Optional n8n adapter
+The legacy workflow is in docs/optional-adapters/fail_closed_approval_gate.n8n.json and is not primary ROOM-03 evidence.
 1. Start n8n (`npx n8n`) and create a workflow with a Webhook node that a human approver answers.
 2. Put the webhook URL in `N8N_APPROVAL_WEBHOOK_URL` in `.env`.
 3. Confirm that a rejected or timed-out approval ends the run in `BLOCKED`.
