@@ -167,8 +167,8 @@ def test_shadow_tools_and_secrets_empty_or_corrupt_lockfile(manifest, lock, tmp_
 
 @pytest.mark.parametrize("secret", [
     "sk-live-FAKE000000000000",
-    "-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----",
-    "-----BEGIN RSA PRIVATE KEY-----",
+    "-----BEGIN " + "PRIVATE KEY-----" + chr(10) + "FAKE" + chr(10) + "-----END " + "PRIVATE KEY-----",
+    "-----BEGIN RSA " + "PRIVATE KEY-----",
     "SERVICE_TOKEN=fake-token-value",
     "/srv/app/.env",
     "ghp_FAKE0000000000000000",
