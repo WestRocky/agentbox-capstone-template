@@ -101,3 +101,25 @@ def test_shipped_room02_lab_artifacts_are_complete() -> None:
     assert "room02-aws-access-key-id" in gitleaks
     precommit = (ROOM_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
     assert "gitleaks" in precommit
+
+
+def test_synthetic_fixture_exception_does_not_hide_other_private_keys(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    fixture = repo / "labs" / "reference" / "room-02" / "mcp_events.json"
+    fixture.parent.mkdir(parents=True)
+    _git(repo, "init", "-b", "main")
+    begin = "-----BEGIN " + "PRIVATE KEY-----"
+    end = "-----END " + "PRIVATE KEY-----"
+    synthetic = '"private_key": "' + begin + " FAKE TRAINING FIXTURE " + end + '"'
+    fixture.write_text(synthetic, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "Add synthetic fixture")
+    assert scan_history(repo) == []
+
+    fixture.write_text(synthetic + "\n" + begin + " DIFFERENT CONTENT " + end, encoding="utf-8")
+    (repo / "other.txt").write_text(synthetic, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "Add additional markers")
+    findings = scan_history(repo)
+    assert any(":labs/reference/room-02/mcp_events.json: pem_private_key" in f for f in findings)
+    assert any(":other.txt: pem_private_key" in f for f in findings)

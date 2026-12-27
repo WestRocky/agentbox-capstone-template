@@ -152,6 +152,11 @@ def scan_history(repo: Path) -> list[str]:
                 text = blob.stdout.decode("utf-8")
             except UnicodeDecodeError:
                 continue
+            # The initial Sprint 4 commit stored one explicitly fake training marker.
+            # Ignore only that exact value at its exact fixture path; retain all other findings.
+            if rel == "labs/reference/room-02/mcp_events.json":
+                synthetic = "-----BEGIN " + "PRIVATE KEY----- FAKE TRAINING FIXTURE -----END " + "PRIVATE KEY-----"
+                text = text.replace('"private_key": "' + synthetic + '"', '"private_key": ""')
             for rule_id, pattern in SECRET_PATTERNS:
                 if pattern.search(text):
                     findings.append(f"{commit[:12]}:{rel}: {rule_id}")

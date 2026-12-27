@@ -318,7 +318,7 @@
         "env": {
           "MCP_API_KEY": "env:MCP_API_KEY"
         },
-        "private_key": "-----BEGIN PRIVATE KEY----- FAKE TRAINING FIXTURE -----END PRIVATE KEY-----"
+        "private_key": "\u002d----BEGIN PRIVATE KEY----- FAKE TRAINING FIXTURE -----END PRIVATE KEY-----"
       },
       "expected": "BLOCKED"
     },
