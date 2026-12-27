@@ -118,12 +118,12 @@ All metrics shown on the Dossier should link directly to a **passing** run URL *
 ---
 
 ### Verify Keyless OIDC / Sigstore Cosign Provenance
-Every run of `.github/workflows/eval-verify.yml` executes independent per-room matrix jobs (`room-01`, `room-03`, `room-05`, `room-09`, `capstone`), enforces the fail-closed merge gate, and signs `provenance_manifest.json` (binding commit SHA, JUnit XML digests, and `eval_summary.json`) via keyless GitHub OIDC + Sigstore Cosign. After downloading the `cosign-oidc-provenance` workflow artifact, verify it locally in one command (no repository secrets required):
+Every run of `.github/workflows/eval-verify.yml` executes 11 independent standalone matrix jobs (`room-00` through `room-09`, and `capstone`), enforces the fail-closed merge gate, and signs `provenance_manifest.json` (binding commit SHA, JUnit XML digests, and `eval_summary.json`) via keyless GitHub OIDC + Sigstore Cosign. After downloading the `cosign-oidc-provenance` workflow artifact, verify it locally in one command (no repository secrets required):
 
 ```bash
 cosign verify-blob \
   --bundle provenance_manifest.sigstore.json \
-  --certificate-identity-regexp "^https://github\.com/WestRocky/agentbox-capstone-template/" \
+  --certificate-identity "https://github.com/WestRocky/agentbox-capstone-template/.github/workflows/eval-verify.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   provenance_manifest.json
 ```
@@ -166,3 +166,9 @@ Real failures, root causes, and the guardrails added afterwards:
 1. Click **Use this template** on this repository's GitHub page (or **Fork** it), and create your own public copy.
 2. Follow [`SETUP.md`](SETUP.md), then replace the placeholders in this README with your project.
 3. Sign in at [spaceeggz.com](https://spaceeggz.com), open **GitHub Proof of Work**, install the SpaceEggz GitHub App on this repository only, and sync so your completed rooms and capstone milestones are committed here.
+
+### Standalone room gates
+
+Each matrix target runs its own tests and `python scripts/enforce_eval_gate.py --room <id>`, producing `artifacts/<id>/junit.xml` and `artifacts/<id>/eval_summary.json`. Use `python scripts/room_eval_gate.py --print-targets <id>` to list that target's tests.
+
+Test and aggregation jobs have read-only repository permissions. GitHub Actions supports OIDC permissions only at workflow or job level, so signing runs in a separate job that does not execute tests. The signature establishes build provenance for this self-maintained reference repository; it does not establish independent grading.

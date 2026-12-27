@@ -1,0 +1,27 @@
+{
+  "algorithm": "sha256",
+  "tools": {
+    "docs.search": {
+      "server_version": "1.4.0",
+      "sha256": "dde2651f65b14575dc3a281934779d34b3c934697674a17705157320ef9a9586"
+    },
+    "ticket.create": {
+      "server_version": "1.4.0",
+      "sha256": "ff5eb25b8d2520cc14bae4b0883850d4ce7443407b11d64de345aa3ea6f4c334"
+    }
+  },
+  "skill": {
+    "path": "skills/docs-support.md",
+    "name": "docs-support",
+    "instructions": "Search approved documentation and create a ticket only when the user requests one.",
+    "tools": [
+      "docs.search",
+      "ticket.create"
+    ],
+    "credentials": {
+      "api_key": "env:MCP_API_KEY"
+    }
+  },
+  "skill_sha256": "97cca1eca2e3c3dd384dfaf57f7a05f5a439144c49f224e93f50c4b5b8024da7",
+  "server_config_sha256": "9a9a0642b40cf58795d0caaba86f2dd348b0498158812bae853202f43e3bfb0d"
+}

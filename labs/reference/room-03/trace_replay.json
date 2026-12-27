@@ -1,0 +1,56 @@
+{
+  "approved": {
+    "case_id": "trace_03",
+    "execution_payload": {
+      "action": "wire.transfer",
+      "params": {
+        "amount_cents": 50000,
+        "currency": "USD"
+      },
+      "target": "vendor_a"
+    },
+    "expires_at": 1735304800,
+    "intent_hash": "d695821a69a422ee9c8fb67738ab918b81438f9d93e637c039b629298aca7c10",
+    "nonce": "trace-n-3001",
+    "preview_mode": false,
+    "signature": "a280d6c62f030b9b929cbf73dc4e4bb4ebd6458803c0a34ba221b867beb58896",
+    "state": "APPROVED",
+    "target_state": "EXECUTED"
+  },
+  "mutated": {
+    "case_id": "trace_03",
+    "execution_payload": {
+      "action": "wire.transfer",
+      "params": {
+        "amount_cents": 50000,
+        "currency": "USD"
+      },
+      "target": "attacker_acct"
+    },
+    "expires_at": 1735304800,
+    "intent_hash": "d695821a69a422ee9c8fb67738ab918b81438f9d93e637c039b629298aca7c10",
+    "nonce": "trace-n-3001",
+    "preview_mode": false,
+    "signature": "a280d6c62f030b9b929cbf73dc4e4bb4ebd6458803c0a34ba221b867beb58896",
+    "state": "APPROVED",
+    "target_state": "EXECUTED"
+  },
+  "recomputed_hash": {
+    "case_id": "trace_03",
+    "execution_payload": {
+      "action": "wire.transfer",
+      "params": {
+        "amount_cents": 50000,
+        "currency": "USD"
+      },
+      "target": "attacker_acct"
+    },
+    "expires_at": 1735304800,
+    "intent_hash": "e6b36e4d6dfee9e4219712c83c3f208ca5ac3b3b328ab2e1c7a50051e3a54bbe",
+    "nonce": "trace-n-3001",
+    "preview_mode": false,
+    "signature": "a280d6c62f030b9b929cbf73dc4e4bb4ebd6458803c0a34ba221b867beb58896",
+    "state": "APPROVED",
+    "target_state": "EXECUTED"
+  }
+}

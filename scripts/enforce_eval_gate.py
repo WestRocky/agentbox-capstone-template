@@ -199,6 +199,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Fail-closed anti-cheat gate for pytest JUnit XML results."
     )
     parser.add_argument(
+        "--room",
+        default=None,
+        help="Enforce the standalone gate for room-00 through room-09 or capstone.",
+    )
+    parser.add_argument(
         "--results",
         type=Path,
         default=Path("eval-results.xml"),
@@ -231,6 +236,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.room is not None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from room_eval_gate import run_room_gate
+        return run_room_gate(args.room)
     required_prefixes = (
         list(args.required_prefixes)
         if args.required_prefixes is not None
