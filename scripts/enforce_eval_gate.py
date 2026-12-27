@@ -204,6 +204,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Enforce the standalone gate for room-00 through room-09 or capstone.",
     )
     parser.add_argument(
+        "--require-kernel-proof",
+        action="store_true",
+        help="Require the empirical ROOM-08 container proof (used by CI).",
+    )
+    parser.add_argument(
+        "--all-rooms",
+        action="store_true",
+        help="Enforce the standalone gate for all 11 matrix targets.",
+    )
+    parser.add_argument(
         "--results",
         type=Path,
         default=Path("eval-results.xml"),
@@ -236,10 +246,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from curriculum_gate import MIN_TESTS, REQUIRED_GROUPS, scan_test_file
+    if args.all_rooms:
+        from room_eval_gate import ROOM_IDS, run_room_gate
+        results = [run_room_gate(room, require_kernel_proof=args.require_kernel_proof) for room in ROOM_IDS]
+        return 1 if any(results) else 0
     if args.room is not None:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         from room_eval_gate import run_room_gate
-        return run_room_gate(args.room)
+        return run_room_gate(args.room, require_kernel_proof=args.require_kernel_proof)
     required_prefixes = (
         list(args.required_prefixes)
         if args.required_prefixes is not None
@@ -257,6 +272,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     if gate_status != 0:
         return gate_status
+    try:
+        root = Path(__file__).resolve().parents[1]
+        cases = list(ET.parse(args.results).getroot().iter("testcase"))
+        from curriculum_gate import enforce_curriculum
+        enforce_curriculum("capstone", cases, root)
+    except (ValueError, OSError, SyntaxError, ET.ParseError) as exc:
+        return _fail(f"FAIL-CLOSED: {exc}")
     if args.artifact is not None:
         return enforce_artifact(args.artifact, args.min_cases)
     return 0

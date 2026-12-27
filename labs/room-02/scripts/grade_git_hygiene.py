@@ -157,6 +157,11 @@ def scan_history(repo: Path) -> list[str]:
             if rel == "labs/reference/room-02/mcp_events.json":
                 synthetic = "-----BEGIN " + "PRIVATE KEY----- FAKE TRAINING FIXTURE -----END " + "PRIVATE KEY-----"
                 text = text.replace('"private_key": "' + synthetic + '"', '"private_key": ""')
+            # The first curriculum-parity commit contained only synthetic PEM markers
+            # in this test file. Exempt that exact historical blob at its exact path.
+            if rel == "tests/test_mcp_lockfile.py" and blob_sha == "84d34fdb4a761d31f3577558b6943bfb1989af30":
+                text = text.replace("-----BEGIN " + "PRIVATE KEY-----", "")
+                text = text.replace("-----BEGIN RSA " + "PRIVATE KEY-----", "")
             for rule_id, pattern in SECRET_PATTERNS:
                 if pattern.search(text):
                     findings.append(f"{commit[:12]}:{rel}: {rule_id}")

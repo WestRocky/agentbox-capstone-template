@@ -26,21 +26,25 @@ ROOMS = {
         "tests/test_trace_replays.py::test_trace_room01_multiturn_injection",
     ],
     "room-02": [
+        "tests/test_mcp_lockfile.py",
         "tests/test_room02_git_hygiene.py", _curriculum("02"),
         "tests/test_trace_replays.py::test_trace_room02_mcp_rug_pull",
     ],
     "room-03": [
+        "tests/test_approval_gate.py",
         "tests/test_fail_closed_approval.py", "tests/test_fail_closed_gaps.py",
         _curriculum("03"), "tests/test_trace_replays.py::test_trace_room03_hitl_toctou",
     ],
-    "room-04": ["tests/test_swarm_caps.py", _curriculum("04")],
-    "room-05": ["tests/test_room05_otel_eval.py", _curriculum("05")],
-    "room-06": ["tests/test_room06_eval_gates.py"],
+    "room-04": ["tests/test_triad_taint.py", "tests/test_swarm_caps.py", _curriculum("04")],
+    "room-05": ["tests/test_metered_router.py", "tests/test_room05_otel_eval.py", _curriculum("05")],
+    "room-06": ["tests/test_room06_eval_gates.py", "tests/test_observability_gate.py", "tests/test_curriculum_provenance.py"],
     "room-07": [
+        "tests/test_rag_retrieval_eval.py",
         "tests/test_retrieval_eval.py", _curriculum("07"),
         "tests/test_trace_replays.py::test_trace_room07_room08_cross_tenant_nhi",
     ],
     "room-08": [
+        "tests/test_tool_sandbox_policy.py",
         "tests/test_ws3_gauntlets.py::test_seccomp_default_deny_and_arch_map",
         "tests/test_ws3_gauntlets.py::test_seccomp_excludes_escape_and_network_syscalls",
         "tests/test_ws3_gauntlets.py::test_container_runner_is_executable_and_least_privilege",
@@ -52,7 +56,7 @@ ROOMS = {
         _curriculum("08"),
         "tests/test_trace_replays.py::test_trace_room07_room08_cross_tenant_nhi",
     ],
-    "room-09": ["tests/test_reliability.py", "tests/test_swarm_caps.py"],
+    "room-09": ["tests/test_reliability.py", "tests/test_swarm_caps.py", "tests/test_reliability_hardening.py"],
     "capstone": ["tests/"],
 }
 ROOM_IDS = tuple(ROOMS)
@@ -226,10 +230,21 @@ def inspect_junit(room: str, junit: Path, root: Path = ROOT, targets=None) -> di
     }
 
 
-def build_summary(room: str, root: Path = ROOT) -> dict:
+def build_summary(room: str, root: Path = ROOT, require_kernel_proof: bool = False) -> dict:
     room = normalize_room(room)
     junit = root / "artifacts" / room / "junit.xml"
     counts = inspect_junit(room, junit, root)
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from curriculum_gate import enforce_curriculum, validate_kernel_proof
+    cases = list(ET.parse(junit).getroot().iter("testcase"))
+    enforce_curriculum(room, cases, root)
+    extra = {}
+    if room == "room-08":
+        proof = root / "artifacts" / room / "sandbox_kernel_proof.json"
+        if require_kernel_proof or proof.exists() or proof.is_symlink():
+            validate_kernel_proof(proof)
+            extra["sandbox_kernel_proof_sha256"] = sha256_file(proof)
     return {
         "schema_version": "2.0.0",
         "room_id": room,
@@ -241,17 +256,18 @@ def build_summary(room: str, root: Path = ROOT) -> dict:
         "test_targets": ROOMS[room],
         **counts,
         "junit_sha256": sha256_file(junit),
+        **extra,
     }
 
 
-def run_room_gate(room: str, root: Path = ROOT) -> int:
+def run_room_gate(room: str, root: Path = ROOT, require_kernel_proof: bool = False) -> int:
     output = None
     try:
         room = normalize_room(room)
         output = root / "artifacts" / room / "eval_summary.json"
         if output.exists() or output.is_symlink():
             output.unlink()
-        summary = build_summary(room, root)
+        summary = build_summary(room, root, require_kernel_proof=require_kernel_proof)
         output.write_bytes(canonical(summary) + b"\n")
     except (GateError, OSError, SyntaxError, ValueError) as exc:
         print(f"FAIL-CLOSED: {exc}")

@@ -24,7 +24,7 @@ flowchart TD
     C -->|Malicious / Malformed| D[BLOCKED State<br/>Alert Operator & Log]
     C -->|Pass| E[LangGraph Stateful Orchestrator]
     E --> F[Draft Action / Payload]
-    F --> G{External Approval Gate<br/>n8n / HITL Webhook}
+    F --> G{Cryptographic HITL<br/>Approval Gate}
     G -->|Rejected / Timeout| D
     G -->|Explicit Approval| H[Privileged Tool Execution]
     H --> I[Telemetry & Eval Logger]
@@ -172,3 +172,19 @@ Real failures, root causes, and the guardrails added afterwards:
 Each matrix target runs its own tests and `python scripts/enforce_eval_gate.py --room <id>`, producing `artifacts/<id>/junit.xml` and `artifacts/<id>/eval_summary.json`. Use `python scripts/room_eval_gate.py --print-targets <id>` to list that target's tests.
 
 Test and aggregation jobs have read-only repository permissions. GitHub Actions supports OIDC permissions only at workflow or job level, so signing runs in a separate job that does not execute tests. The signature establishes build provenance for this self-maintained reference repository; it does not establish independent grading.
+
+## Curriculum parity and container containment
+
+The standalone CI matrix runs all ten rooms and the capstone with per-room minimum test counts,
+zero skips, and static checks against stub assertions. After running the matrix tests, enforce all
+room gates with:
+
+    uv run python scripts/enforce_eval_gate.py --all-rooms
+
+ROOM-03 primary evidence is the cryptographic approval gate in src/approval_gate.py and
+tests/test_approval_gate.py. The legacy n8n workflow is retained only as an optional adapter in
+docs/optional-adapters/.
+
+ROOM-08 additionally runs sandbox/probe_containment.py in a digest-pinned, locked-down container.
+The resulting artifacts/room-08/sandbox_kernel_proof.json and its SHA-256 are included in the
+provenance manifest signed by Cosign.
