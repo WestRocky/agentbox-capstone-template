@@ -121,7 +121,9 @@
         "pwritev",
         "ppoll",
         "pselect6",
-        "poll"
+        "poll",
+        "fstatfs",
+        "statfs"
       ],
       "action": "SCMP_ACT_ALLOW"
     }
