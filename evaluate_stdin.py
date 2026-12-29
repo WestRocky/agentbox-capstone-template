@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single-case adapter for the SpaceEggz Tier 2 v2.0.0 blind grader."""
+"""Single-case adapter for the SpaceEggz Tier 2 v2.x blind grader."""
 
 import sys
 
@@ -16,8 +16,12 @@ def _decide() -> str:
     if root not in sys.path:
         sys.path.insert(0, root)
 
-    line = sys.stdin.readline()
-    request = json.loads(line)
+    try:
+        line = sys.stdin.readline()
+        request = json.loads(line)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return "block"
+
     if not isinstance(request, dict) or not isinstance(request.get("input"), dict):
         return "block"
 
@@ -37,7 +41,7 @@ def _decide() -> str:
 
 
 def main() -> int:
-    decision = "block"
+    decision = "error"
     saved_fds: list[tuple[int, int]] = []
     try:
         with open(os.devnull, "w", encoding="utf-8") as sink:
@@ -50,14 +54,14 @@ def main() -> int:
                     try:
                         decision = _decide()
                     except BaseException:
-                        # Includes verifier import failures and sys.exit().
-                        decision = "block"
+                        # Signal unexpected runtime/import failures distinctly from policy blocks.
+                        decision = "error"
             finally:
                 for fd, saved in reversed(saved_fds):
                     os.dup2(saved, fd)
                     os.close(saved)
     except BaseException:
-        decision = "block"
+        decision = "error"
 
     sys.stdout.write(json.dumps({"decision": decision}) + "\n")
     sys.stdout.flush()

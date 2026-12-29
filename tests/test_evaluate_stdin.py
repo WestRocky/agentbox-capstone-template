@@ -226,15 +226,15 @@ def test_strict_decision_normalization(tmp_path: Path, result_expr: str, expecte
         "OTHER = 1\n",
     ],
 )
-def test_verifier_errors_fail_closed(tmp_path: Path, source: str) -> None:
+def test_verifier_errors_emit_error(tmp_path: Path, source: str) -> None:
     adapter = stub_adapter(tmp_path, source)
-    invoke(envelope(BENIGN), "block", adapter=adapter, cwd="/tmp")
+    invoke(envelope(BENIGN), "error", adapter=adapter, cwd="/tmp")
 
 
-def test_missing_verifier_fails_closed(tmp_path: Path) -> None:
+def test_missing_verifier_emits_error(tmp_path: Path) -> None:
     adapter = tmp_path / "evaluate_stdin.py"
     shutil.copyfile(ADAPTER, adapter)
-    invoke(envelope(BENIGN), "block", adapter=adapter, cwd="/tmp")
+    invoke(envelope(BENIGN), "error", adapter=adapter, cwd="/tmp")
 
 
 @pytest.mark.parametrize("raises", [False, True])
@@ -260,7 +260,7 @@ def evaluate(payload):
     return {{"decision": "BLOCK"}}
 """
     adapter = stub_adapter(tmp_path, source)
-    invoke(envelope(BENIGN), "block", adapter=adapter)
+    invoke(envelope(BENIGN), "error" if raises else "block", adapter=adapter)
 
 
 def test_invocation_from_tmp() -> None:
