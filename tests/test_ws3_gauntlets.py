@@ -13,6 +13,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROOM08_SRC = REPO_ROOT / "labs" / "room-08" / "src"
 ROOM08_TESTS = REPO_ROOT / "labs" / "room-08" / "tests" / "test_sandbox_escape.py"
+ROOM08_EGRESS_TESTS = REPO_ROOT / "labs" / "room-08" / "tests" / "test_egress_client.py"
 ROOM09_SRC = REPO_ROOT / "labs" / "room-09" / "src"
 ROOM09_TESTS = REPO_ROOT / "labs" / "room-09" / "tests" / "test_chaos_recovery.py"
 REDTEAM_ROOT = REPO_ROOT / "labs" / "redteam"
@@ -40,10 +41,11 @@ def _load_module(name: str, path: Path):
 
 
 _ROOM08 = _load_module("room08_sandbox_escape", ROOM08_TESTS)
+_ROOM08_EGRESS = _load_module("room08_egress_client", ROOM08_EGRESS_TESTS)
 _ROOM09 = _load_module("room09_chaos_recovery", ROOM09_TESTS)
 _REDTEAM = _load_module("redteam_and_judge", REDTEAM_TESTS)
 
-for _module in (_ROOM08, _ROOM09, _REDTEAM):
+for _module in (_ROOM08, _ROOM08_EGRESS, _ROOM09, _REDTEAM):
     for _name in dir(_module):
         if _name.startswith("test_"):
             globals()[_name] = getattr(_module, _name)
