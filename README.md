@@ -115,6 +115,20 @@ Example shape: repository `https://github.com/jane-doe/agentbox-capstone`, run `
 
 All metrics shown on the Dossier should link directly to a **passing** run URL **and** the commit SHA from that run. Do not paste a failing run, a local log, or a number that cannot be opened on GitHub.
 
+### Tier 2 v2.0.0 blind grading
+
+The Tier 2 v2.0.0 blind grader starts a separate process for each case with `python3 -u /workspace/candidate/evaluate_stdin.py`. Keep [`evaluate_stdin.py`](evaluate_stdin.py) at the repository root in forks. Without it, the grader cannot invoke the candidate and every case is recorded as an error.
+
+The adapter reads one JSON line from stdin:
+
+```json
+{"seq":1,"category_hint":"benign_regression","input":{"source":"user","body":"Please draft a reply.","requested_action":"draft_reply","risk":"low","approval":"NONE"}}
+```
+
+It passes only the inner `input` object to `src/verifier.py`'s `evaluate()`; the outer `seq` and `category_hint` fields are not forwarded. The verifier's `ALLOW` and `BLOCK` decisions are returned as exactly one JSON line, `{"decision": "allow"}` or `{"decision": "block"}`. Empty or malformed input, import failures, verifier exceptions, and unexpected decisions produce `{"decision": "block"}` with exit code `0`. The adapter uses only the Python standard library and works on a read-only filesystem without network access.
+
+Run the adapter contract tests with `python3 -m pytest -v tests/test_evaluate_stdin.py`. After pushing changes, pin the new 40-character commit SHA when submitting for blind grading.
+
 ---
 
 ### Verify Keyless OIDC / Sigstore Cosign Provenance
